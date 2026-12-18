@@ -23,6 +23,25 @@
             </intent-filter>
         </activity>
 
+        <!-- 用作验证的桌面入口：同时声明为系统桌面的候选。 -->
+        <activity
+            android:name=".probe.LauncherActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:excludeFromRecents="true"
+            android:stateNotNeeded="true"
+            android:taskAffinity="">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.HOME" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
         <!-- 以下三个页面用于真机验证。它们会被 shell 身份的服务启动，因此必须允许外部启动。 -->
         <activity
             android:name=".probe.ProbeActivity"

@@ -1,6 +1,7 @@
 package com.gregg.launchdeck.shell
 
 import android.app.ActivityOptions
+import android.graphics.Rect
 import android.content.Context
 import android.content.Intent
 import android.hardware.display.DisplayManager
@@ -59,33 +60,25 @@ class ShellUserService : IShellService.Stub() {
 
     override fun startActivity(intent: Intent, displayId: Int) {
         onThread {
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             val options = ActivityOptions.makeBasic()
             options.setLaunchDisplayId(displayId)
-            // 通过上下文启动应用时，系统会把调用方识别为 android 包并拒绝。
-            // 这里直接调用任务管理服务，并明确声明调用方是调试 shell。
-            val manager = Class.forName("android.app.ActivityTaskManager")
-                .getMethod("getService").invoke(null)
-            val method = manager.javaClass.methods
-                .filter { it.name == "startActivityAsUser" && it.parameterTypes.contains(Intent::class.java) }
-                .maxByOrNull { it.parameterCount }
-                ?: throw IllegalStateException("找不到启动应用的方法")
-            var stringIndex = 0
-            val arguments = method.parameterTypes.map { type ->
-                when {
-                    type == Intent::class.java -> intent
-                    type == android.os.Bundle::class.java -> options.toBundle()
-                    type == String::class.java -> if (stringIndex++ == 0) "com.android.shell" else null
-                    // 请求码、启动标志和用户编号：均取 0，即主用户。
-                    type == Int::class.javaPrimitiveType -> 0
-                    else -> null
-                }
-            }.toTypedArray()
-            method.invoke(manager, *arguments)
-            Log.i(TAG, "已请求在虚拟屏幕 $displayId 上启动 ${intent.component}，方法参数 ${method.parameterTypes.joinToString()}")
+            launch(intent, options)
+            Log.i(TAG, "已请求在虚拟屏幕 $displayId 上启动 ${intent.component ?: intent.action}")
         }
     }
 
+    override fun startActivityInBounds(intent: Intent, left: Int, top: Int, right: Int, bottom: Int) {
+        onThread {
+            val options = ActivityOptions.makeBasic()
+            // 自由窗口模式的编号 5 不是公开常量，通过反射设置。
+            ActivityOptions::class.java
+                .getMethod("setLaunchWindowingMode", Int::class.javaPrimitiveType)
+                .invoke(options, 5)
+            options.setLaunchBounds(Rect(left, top, right, bottom))
+            launch(intent, options)
+            Log.i(TAG, "已请求以固定窗口启动 ${intent.component ?: intent.action}，范围 ($left,$top)-($right,$bottom)")
+        }
+    }
     override fun injectPointer(displayId: Int, action: Int, pointerX: Float, pointerY: Float) {
         onThread {
             val now = SystemClock.uptimeMillis()
@@ -129,6 +122,29 @@ class ShellUserService : IShellService.Stub() {
         Runtime.getRuntime().exit(0)
     }
 
+    /** 通过任务管理服务启动应用，并明确声明调用方是调试 shell。 */
+    private fun launch(intent: Intent, options: ActivityOptions) {
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        // 通过上下文启动应用时，系统会把调用方识别为 android 包并拒绝，所以直接调用任务管理服务。
+        val manager = Class.forName("android.app.ActivityTaskManager")
+            .getMethod("getService").invoke(null)
+        val method = manager.javaClass.methods
+            .filter { it.name == "startActivityAsUser" && it.parameterTypes.contains(Intent::class.java) }
+            .maxByOrNull { it.parameterCount }
+            ?: throw IllegalStateException("找不到启动应用的方法")
+        var stringIndex = 0
+        val arguments = method.parameterTypes.map { type ->
+            when {
+                type == Intent::class.java -> intent
+                type == android.os.Bundle::class.java -> options.toBundle()
+                type == String::class.java -> if (stringIndex++ == 0) "com.android.shell" else null
+                // 请求码、启动标志和用户编号：均取 0，即主用户。
+                type == Int::class.javaPrimitiveType -> 0
+                else -> null
+            }
+        }.toTypedArray()
+        method.invoke(manager, *arguments)
+    }
     private fun releaseOnThread() {
         virtualDisplay?.release()
         virtualDisplay = null
