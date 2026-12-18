@@ -1,5 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <!-- 验证页输入框的标识：有了它，系统在页面重建后才会恢复输入的内容。 -->
-    <item name="input_test_edit" type="id" />
-</resources>

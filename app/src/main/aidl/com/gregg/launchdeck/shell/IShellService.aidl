@@ -9,6 +9,9 @@ interface IShellService {
     /** 创建一块虚拟屏幕并把画面输出到给定的接收端，返回屏幕编号，失败时抛出异常。 */
     int createDisplay(String name, in Surface surface, int width, int height, int densityDpi);
 
+    /** 把已有虚拟屏幕的画面改为输出到新的接收端，用于接收端重建后恢复画面。 */
+    void setDisplaySurface(int displayId, in Surface surface);
+
     /** 释放指定编号的虚拟屏幕。 */
     void releaseDisplay(int displayId);
 

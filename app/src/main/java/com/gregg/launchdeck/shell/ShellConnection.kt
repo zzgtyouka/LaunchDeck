@@ -61,6 +61,8 @@ object ShellConnection {
             service = IShellService.Stub.asInterface(binder)
             binder.linkToDeath(binderListener, 0)
             finishWaiting(null)
+            // 首次连接和断开后的重新连接都通知监听者。
+            mainHandler.post { listeners.toList().forEach { it(true) } }
         }
 
         override fun onServiceDisconnected(name: ComponentName) {

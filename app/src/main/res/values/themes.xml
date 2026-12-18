@@ -2,4 +2,10 @@
 <resources>
     <!-- 无标题栏的系统主题，界面全部由 Compose 绘制。 -->
     <style name="Theme.LaunchDeck" parent="android:Theme.Material.Light.NoActionBar" />
+
+    <!-- 桌面主题：窗口背景透明，直接显示系统壁纸。 -->
+    <style name="Theme.LaunchDeck.Launcher">
+        <item name="android:windowShowWallpaper">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+    </style>
 </resources>
