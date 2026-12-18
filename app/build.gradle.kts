@@ -1,13 +1,14 @@
 plugins {
     alias(libs.plugins.android.application)
-    alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
 }
 
 android {
     namespace = "com.gregg.launchdeck"
+    // 最新版 Compose 要求编译时使用 Android 17.1 或更高的系统库，这里取 17.2。
+    // 只影响编译时可用的接口，不影响应用运行所需的最低版本。
     compileSdk {
-        version = release(37) { }
+        version = release(37) { minorApiLevel = 2 }
     }
 
     defaultConfig {
@@ -26,12 +27,6 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
-    }
-}
-
-kotlin {
-    compilerOptions {
-        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
     }
 }
 
