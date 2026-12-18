@@ -56,12 +56,6 @@ object LayoutCalculator {
     /** 侧窗数量。 */
     private const val SIDE_COUNT = 3
 
-    /** 侧窗内应用布局所用的逻辑宽度，单位 dp。 */
-    private const val SIDE_LOGICAL_WIDTH_DP = 393
-
-    /** 显示密度的下限。 */
-    private const val MIN_DENSITY_DPI = 120
-
     /**
      * 计算各界面区域的位置和大小。
      *
@@ -101,21 +95,22 @@ object LayoutCalculator {
     }
 
     /**
-     * 计算侧窗显示区域对应的虚拟屏幕参数。
+     * 计算侧窗使用的虚拟屏幕参数：像素尺寸和显示密度都与主屏幕相同。
      *
-     * 虚拟屏幕分辨率取显示区域的 2 倍；显示密度为“虚拟屏幕宽度×160÷393”四舍五入，下限为 120。
+     * 这样侧窗里的应用看到的就是主屏幕本身，排版与它在主屏幕上全屏时一致，画面显示到侧窗时再整体缩小。
+     * 不能按侧窗的显示区域另算一块较小的屏幕：有的应用在全屏时会按主屏幕的尺寸排版，
+     * 在较小的屏幕上内容会超出边界、互相重叠。
      *
-     * @param viewWidth 侧窗显示区域宽度（像素）。
-     * @param viewHeight 侧窗显示区域高度（像素）。
-     * @throws IllegalArgumentException 宽高不是正数。
+     * @param screenWidth 主屏幕宽度（像素）。
+     * @param screenHeight 主屏幕高度（像素）。
+     * @param screenDensityDpi 主屏幕的显示密度。
+     * @throws IllegalArgumentException 尺寸或密度不是正数。
      */
-    fun virtualDisplayFor(viewWidth: Int, viewHeight: Int): VirtualDisplaySpec {
-        require(viewWidth > 0 && viewHeight > 0) { "宽和高必须是正数，实际为 ${viewWidth}x${viewHeight}" }
-        val virtualWidth = viewWidth * 2
-        val virtualHeight = viewHeight * 2
-        // 四舍五入：加上分母的一半后做整数除法。
-        val density = (virtualWidth * 160 + SIDE_LOGICAL_WIDTH_DP / 2) / SIDE_LOGICAL_WIDTH_DP
-        return VirtualDisplaySpec(virtualWidth, virtualHeight, maxOf(density, MIN_DENSITY_DPI))
+    fun virtualDisplayFor(screenWidth: Int, screenHeight: Int, screenDensityDpi: Int): VirtualDisplaySpec {
+        require(screenWidth > 0 && screenHeight > 0 && screenDensityDpi > 0) {
+            "宽、高和密度必须是正数，实际为 ${screenWidth}x${screenHeight}，密度 $screenDensityDpi"
+        }
+        return VirtualDisplaySpec(screenWidth, screenHeight, screenDensityDpi)
     }
 
     /** 计算 [total] 的 [percent] 百分比，四舍五入。 */

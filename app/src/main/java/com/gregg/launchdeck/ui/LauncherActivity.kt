@@ -5,6 +5,8 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
 import android.provider.Settings
+import android.view.View
+import android.view.ViewGroup
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -13,12 +15,15 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.gregg.launchdeck.settings.AppSettings
 import com.gregg.launchdeck.window.LauncherWindows
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import rikka.shizuku.Shizuku
 
 /** 启动器的主界面，同时是系统桌面的入口。 */
@@ -35,7 +40,7 @@ class LauncherActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        LauncherWindows.start()
+        LauncherWindows.start(this)
         readSettings()
         setContent {
             MaterialTheme(colorScheme = darkColorScheme()) {
@@ -45,6 +50,12 @@ class LauncherActivity : ComponentActivity() {
                     refreshKey = refreshKey,
                     onOpenSettings = { startActivity(Intent(this, SettingsActivity::class.java)) },
                 )
+                // 逐项检查三个前提。检查要跨进程查询系统（默认桌面角色、全局设置、Shizuku），
+                // 放到后台线程执行，不占用界面线程；每次回到桌面（refreshKey 变化）后重新检查。
+                LaunchedEffect(refreshKey) {
+                    prerequisites = withContext(Dispatchers.IO) { checkPrerequisites() }
+                    showOnboarding = !settings.onboardingDone
+                }
                 // 首次启动时逐项检查三个前提。
                 if (showOnboarding) {
                     OnboardingDialog(
@@ -77,6 +88,8 @@ class LauncherActivity : ComponentActivity() {
                 }
             }
         }
+        // 让本窗口请求高刷新率。界面内容在窗口挂到界面之后才创建，所以稍后再逐个设置。
+        window.decorView.post { window.decorView.requestHighFrameRate() }
     }
 
     override fun onResume() {
@@ -88,8 +101,6 @@ class LauncherActivity : ComponentActivity() {
         LauncherWindows.refresh()
         // 作为默认桌面按 HOME 回来时，系统会把主窗口里的应用盖住，这里把它带回前台继续显示。
         LauncherWindows.bringMainToFront()
-        prerequisites = checkPrerequisites()
-        showOnboarding = !settings.onboardingDone
     }
 
     /** 逐项检查使用窗口功能的三个前提。 */
@@ -121,5 +132,23 @@ class LauncherActivity : ComponentActivity() {
     private companion object {
         /** 系统中自由窗口开关对应的设置项名称。 */
         const val FREEFORM_SETTING = "enable_freeform_support"
+    }
+}
+
+/**
+ * 让窗口里实际绘制的各个 View 都声明“高帧率”偏好。
+ * 具体帧率由系统按设备能力决定（例如 90、120、144），这里只表达“用高帧率类别”；
+ * 它只是本窗口的请求，不改动用户或系统的刷新率设置，是否切换显示模式由系统决定。
+ *
+ * 这个接口（API 35 起）有两个特点，决定了必须这样逐个设置：
+ * 一是偏好只对被设置的那个 View 自身生效，不会从容器传到子 View；
+ * 二是只在 View 重绘期间起作用，所以滚动、动画和画面更新时才会体现出来。
+ */
+internal fun View.requestHighFrameRate() {
+    setRequestedFrameRate(View.REQUESTED_FRAME_RATE_CATEGORY_HIGH)
+    if (this is ViewGroup) {
+        for (index in 0 until childCount) {
+            getChildAt(index).requestHighFrameRate()
+        }
     }
 }

@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.graphics.Rect
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
+import android.hardware.input.InputManager
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
@@ -39,6 +40,15 @@ class ShellUserService : IShellService.Stub() {
         private const val WINDOWING_MODE_FULLSCREEN = 1
         // 系统中用来表示不限屏幕的编号。
         private const val ANY_DISPLAY = -1
+        /** 指定触摸事件目标屏幕的方法（不是公开接口）。触摸事件数量多，只查找一次。 */
+        private val setDisplayIdMethod: java.lang.reflect.Method by lazy {
+            InputEvent::class.java.getDeclaredMethod("setDisplayId", Int::class.javaPrimitiveType)
+                .apply { isAccessible = true }
+        }
+        /** 向系统注入输入事件的方法（不是公开接口）。触摸事件数量多，只查找一次。 */
+        private val injectInputEventMethod: java.lang.reflect.Method by lazy {
+            InputManager::class.java.getMethod("injectInputEvent", InputEvent::class.java, Int::class.javaPrimitiveType)
+        }
     }
     /** 专用线程：获取系统上下文和执行相关操作都放在这里。 */
     private val thread = HandlerThread("launchdeck-shell").apply { start() }
@@ -233,20 +243,19 @@ class ShellUserService : IShellService.Stub() {
                 downTime, now, action, 1, arrayOf(properties), arrayOf(coords),
                 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0,
             )
-            // 指定目标屏幕的方法不是公开接口，通过反射调用。
-            InputEvent::class.java.getDeclaredMethod("setDisplayId", Int::class.javaPrimitiveType)
-                .apply { isAccessible = true }
-                .invoke(event, displayId)
+            // 指定目标屏幕的方法不是公开接口，通过反射调用（方法只查找一次）。
+            setDisplayIdMethod.invoke(event, displayId)
             val inputManager = obtainContext().getSystemService(Context.INPUT_SERVICE)
                 ?: throw IllegalStateException("无法获取输入管理服务")
             // 注入输入事件的方法不是公开接口，通过反射调用。
             // 模式 0 表示发出后立即返回：不能等待对方处理，否则对方与本应用同进程时会互相等待而死锁。
-            val accepted = inputManager.javaClass
-                .getMethod("injectInputEvent", InputEvent::class.java, Int::class.javaPrimitiveType)
-                .invoke(inputManager, event, 0) as Boolean
+            val accepted = injectInputEventMethod.invoke(inputManager, event, 0) as Boolean
             event.recycle()
             if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) pointerDownTime = 0L
-            Log.i(TAG, "注入触摸 display=$displayId action=$action x=$pointerX y=$pointerY 结果=$accepted")
+            // 滑动时每帧有多个移动事件，逐条写日志会拖慢注入；只在按下、抬起、取消时记录。
+            if (action != MotionEvent.ACTION_MOVE) {
+                Log.i(TAG, "注入触摸 display=$displayId action=$action x=$pointerX y=$pointerY 结果=$accepted")
+            }
             if (!accepted) Log.w(TAG, "触摸事件未被系统接受：display=$displayId action=$action")
         }
     }

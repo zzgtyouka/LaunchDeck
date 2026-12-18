@@ -54,6 +54,8 @@ class SettingsActivity : ComponentActivity() {
                 SettingsScreen(settings)
             }
         }
+        // 设置页的滚动同样请求高刷新率；界面内容在窗口挂到界面之后才创建，所以稍后再逐个设置。
+        window.decorView.post { window.decorView.requestHighFrameRate() }
     }
 }
 

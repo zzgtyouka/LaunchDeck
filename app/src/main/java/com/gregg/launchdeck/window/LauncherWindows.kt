@@ -1,6 +1,9 @@
 package com.gregg.launchdeck.window
+import android.content.Context
 import android.content.Intent
+import android.hardware.display.DisplayManager
 import android.util.Log
+import android.view.Display
 import android.view.MotionEvent
 import android.view.Surface
 import com.gregg.launchdeck.apps.AppEntry
@@ -30,12 +33,15 @@ object LauncherWindows {
     private const val MAIN_DISPLAY = 0
 
     /**
-     * 虚拟屏幕分辨率相对侧窗显示区域的比例。
+     * 侧窗画面接收端相对显示区域的放大倍数。
      * 画面接收端按这个比例放大后再在界面上缩小，保证画面完整并且清晰。
+     * 虚拟屏幕的分辨率不由此决定，见 [mainDisplay]。
      */
     const val DISPLAY_SCALE = 2
     private const val SIDE_COUNT = SlotPosition.SIDE_COUNT
     private val executor = Executors.newSingleThreadExecutor()
+    /** 触摸转发专用的单线程：事件按先后顺序逐个注入，并且不与窗口操作共用队列。 */
+    private val touchExecutor = Executors.newSingleThreadExecutor()
     private val slots = WindowSlots<RunningApp>()
     private val _state = MutableStateFlow(WindowState())
     val state: StateFlow<WindowState> = _state
@@ -43,19 +49,31 @@ object LauncherWindows {
     private val sideDisplays = IntArray(SIDE_COUNT) { -1 }
     /** 每个侧窗当前的画面接收端，连接恢复后要用它重建虚拟屏幕。 */
     private val sideSurfaces = arrayOfNulls<Surface>(SIDE_COUNT)
-    private val sideSizes = Array(SIDE_COUNT) { IntArray(2) }
+    /** 侧窗虚拟屏幕沿用的主屏幕参数（像素尺寸和显示密度），由界面在启动时提供。 */
+    @Volatile
+    private var mainDisplay: VirtualDisplaySpec? = null
     /** 主窗口里应用的显示范围，由界面在布局完成后设置。 */
     @Volatile
     private var mainBounds: IntArray = IntArray(4)
     private var started = false
     /** 启动后开始连接系统服务，并在断开或恢复时更新状态。 */
-    fun start() {
+    fun start(context: Context) {
         if (started) return
         started = true
+        mainDisplay = mainDisplayOf(context)
         ShellConnection.start()
         ShellConnection.addStateListener { ready ->
             executor.execute { if (ready) onShellConnected() else markSidesStale() }
         }
+    }
+    /** 读取主屏幕的像素尺寸和显示密度：侧窗的虚拟屏幕沿用这组参数。 */
+    private fun mainDisplayOf(context: Context): VirtualDisplaySpec? {
+        val display = context.getSystemService(DisplayManager::class.java)
+            ?.getDisplay(Display.DEFAULT_DISPLAY) ?: return null
+        val mode = display.mode
+        return LayoutCalculator.virtualDisplayFor(
+            mode.physicalWidth, mode.physicalHeight, context.resources.displayMetrics.densityDpi,
+        )
     }
     /** 界面布局变化后调用，告知主窗口应用的显示范围。 */
     fun setMainBounds(left: Int, top: Int, right: Int, bottom: Int) {
@@ -71,9 +89,8 @@ object LauncherWindows {
         }
     }
     /** 侧窗的画面接收端就绪：创建虚拟屏幕，或者把已有屏幕的画面换到新的接收端上。 */
-    fun sideSurfaceReady(index: Int, surface: Surface, width: Int, height: Int) {
+    fun sideSurfaceReady(index: Int, surface: Surface) {
         sideSurfaces[index] = surface
-        sideSizes[index] = intArrayOf(width, height)
         executor.execute {
             runCatching {
                 val shell = obtainShell() ?: return@execute
@@ -91,22 +108,29 @@ object LauncherWindows {
         sideSurfaces[index] = null
     }
     /** 把侧窗上收到的触摸按比例换算后转发到对应的虚拟屏幕。 */
-    fun injectTouch(index: Int, action: Int, x: Float, y: Float) {
+    fun injectTouch(index: Int, action: Int, x: Float, y: Float, viewWidth: Int, viewHeight: Int) {
         val display = sideDisplays[index]
-        if (display < 0) return
+        val main = mainDisplay
+        if (display < 0 || main == null || viewWidth <= 0 || viewHeight <= 0) return
         // 触摸侧窗会让启动器重新获得焦点，主窗口里的应用会被系统暂时盖住，这里顺手把它带回前台。
         if (action == MotionEvent.ACTION_DOWN) bringMainToFront()
-        // 界面上的触摸坐标以显示区域为基准，虚拟屏幕的分辨率是显示区域的两倍，要换算后再转发。
-        // 注入必须立即返回，不能等待对方处理；这里直接调用，不经过排队线程，保证触摸跟手。
-        runCatching {
-            val service = ShellConnection.service
-            val scaledX = x * DISPLAY_SCALE
-            val scaledY = y * DISPLAY_SCALE
-            if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_UP) {
-                Log.i(TAG, "侧窗 $index 触摸 action=$action x=$scaledX y=$scaledY display=$display service=${service != null}")
-            }
-            service?.injectPointer(display, action, scaledX, scaledY)
-        }.onFailure { Log.w(TAG, "转发触摸失败", it) }
+        // 界面上的触摸坐标以显示区域为基准；虚拟屏幕的画面在显示区域里整体缩放显示，按同样的比例换算。
+        // 画面接收端的尺寸是显示区域的 [DISPLAY_SCALE] 倍。
+        val scaledX = x * main.width * DISPLAY_SCALE / viewWidth
+        val scaledY = y * main.height * DISPLAY_SCALE / viewHeight
+        // 注入是一次跨进程调用，要等对方返回；滑动时每帧有多个移动事件，
+        // 放在界面线程上会占掉绘制时间，所以改在专用的单线程上执行。
+        // 这个线程只做触摸注入：事件仍然按到达的先后顺序逐个注入，也不会被耗时的窗口操作排队拖住。
+        // 服务端发出事件后立即返回，不等对方处理（见服务端的说明）。
+        touchExecutor.execute {
+            runCatching {
+                val service = ShellConnection.service
+                if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_UP) {
+                    Log.i(TAG, "侧窗 $index 触摸 action=$action x=$scaledX y=$scaledY display=$display service=${service != null}")
+                }
+                service?.injectPointer(display, action, scaledX, scaledY)
+            }.onFailure { Log.w(TAG, "转发触摸失败", it) }
+        }
     }
     /**
      * 打开应用。系统服务不可用时不在这里处理，由界面改为全屏打开。
@@ -172,6 +196,9 @@ object LauncherWindows {
                     app.stale = false
                 } else {
                     val result = slots.swapWithMain(index)
+                    // 窗口记录已经互换，先让界面（两侧的标题栏）立即跟着交换，与系统移动窗口的过程同步；
+                    // 后面两次移动各需要多次系统调用，不必等它们全部完成。
+                    publish()
                     result.toMain?.let { move(shell, it, MAIN_DISPLAY) }
                     result.toSide?.let { move(shell, it, sideDisplays[index]) }
                 }
@@ -188,6 +215,8 @@ object LauncherWindows {
             runCatching {
                 val shell = obtainShell()
                 slots.clear(position)?.let { app ->
+                    // 位置已经清空，先让界面显示出来（主窗口变回桌面，或侧窗变空），再去结束任务。
+                    publish()
                     resolveTask(shell, app)
                     if (app.taskId >= 0) shell?.removeTask(app.taskId)
                 }
@@ -262,6 +291,9 @@ object LauncherWindows {
             launchOnSide(shell, running, (result.newPosition as SlotPosition.Side).index)
         }
         Log.i(TAG, "新应用 ${running.label} 已启动，任务编号 ${running.taskId}")
+        // 新应用已经出现，先把界面更新为“新应用在主窗口”，让标题栏和桌面的变化与系统显示新窗口同步。
+        // 原应用移到侧窗需要多次系统调用，放在后面继续进行，不再拖住界面的更新。
+        publish()
         result.closedOccupant?.let { closed ->
             resolveTask(shell, closed)
             if (closed.taskId >= 0) shell.removeTask(closed.taskId)
@@ -320,17 +352,22 @@ object LauncherWindows {
     /** 启动需要一点时间，稍等后在对应屏幕上找到这个应用的任务编号。 */
     private fun waitForTask(shell: IShellService, packageName: String, display: Int): Int {
         // 有的应用启动较慢，最多等三秒。
-        repeat(20) {
-            Thread.sleep(150)
+        // 启动请求返回时任务通常已经登记，所以每次都先查一次，没查到再等待。
+        // 原先每次先等 150 毫秒再查，会让打开应用后的界面更新白白滞后至少 150 毫秒。
+        repeat(20) { attempt ->
             val task = shell.getTasks(50).firstOrNull { it.packageName == packageName && it.displayId == display }
             if (task != null) return task.taskId
+            if (attempt < 19) Thread.sleep(150)
         }
         return -1
     }
     private fun createSideDisplay(shell: IShellService, index: Int): Int {
         val surface = sideSurfaces[index] ?: return -1
-        // 画面接收端的尺寸已经是虚拟屏幕的分辨率。
-        val spec = LayoutCalculator.virtualDisplayFor(sideSizes[index][0] / 2, sideSizes[index][1] / 2)
+        // 虚拟屏幕沿用主屏幕的像素尺寸和显示密度，侧窗里的应用因此按主屏幕的尺寸排版。
+        val spec = mainDisplay ?: run {
+            Log.w(TAG, "主屏幕信息不可用，侧窗 $index 暂不创建虚拟屏幕")
+            return -1
+        }
         return shell.createDisplay("LaunchDeckSide$index", surface, spec.width, spec.height, spec.densityDpi)
     }
     /** 服务断开后，原来的虚拟屏幕已经不存在，重新连接时必须全部重建。 */

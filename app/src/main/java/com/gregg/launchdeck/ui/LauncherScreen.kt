@@ -6,6 +6,7 @@ import android.graphics.Rect
 import android.view.MotionEvent
 import android.graphics.SurfaceTexture
 import android.view.TextureView
+import android.view.View
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -213,7 +214,6 @@ private fun TaskBar(
                     modifier = Modifier
                         .padding(horizontal = 4.dp)
                         .size(40.dp)
-                        .clip(CircleShape)
                         // 无障碍描述用应用名，读屏软件和自动化测试都靠它识别图标。
                         .semantics { contentDescription = task.packageName }
                         .clickable {
@@ -330,7 +330,7 @@ private fun SideWindow(state: WindowState, index: Int, modifier: Modifier) {
  */
 @Composable
 private fun SideSurface(index: Int, areaWidth: Int, areaHeight: Int, modifier: Modifier) {
-    // 布局尺寸取显示区域的两倍，这个尺寸会原样成为虚拟屏幕的分辨率。
+    // 布局尺寸取显示区域的两倍，虚拟屏幕的画面会整体铺满这个尺寸。
     // 组件本身仍然占满显示区域，把它固定在左上角，由外层的缩放把它缩回显示区域的大小。
     val scaledWidth = areaWidth * LauncherWindows.DISPLAY_SCALE
     val scaledHeight = areaHeight * LauncherWindows.DISPLAY_SCALE
@@ -345,16 +345,19 @@ private fun SideSurface(index: Int, areaWidth: Int, areaHeight: Int, modifier: M
             TextureView(context).apply {
                 // 画面里可能有透明区域，不能按不透明处理。
                 isOpaque = false
+                // 侧窗画面每更新一帧都会重绘这个 View，让它声明高帧率偏好，
+                // 使侧窗里的滚动和动画在支持高刷新率的设备上按高刷新率合成。
+                setRequestedFrameRate(View.REQUESTED_FRAME_RATE_CATEGORY_HIGH)
                 var wrapper: android.view.Surface? = null
                 surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                     override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
                         // 用一个画面对象包住这块画面，交给虚拟屏幕输出。
                         wrapper = android.view.Surface(surface)
-                        LauncherWindows.sideSurfaceReady(index, wrapper!!, width, height)
+                        LauncherWindows.sideSurfaceReady(index, wrapper!!)
                     }
 
                     override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, width: Int, height: Int) {
-                        LauncherWindows.sideSurfaceReady(index, wrapper ?: return, width, height)
+                        LauncherWindows.sideSurfaceReady(index, wrapper ?: return)
                     }
 
                     override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
@@ -370,7 +373,7 @@ private fun SideSurface(index: Int, areaWidth: Int, areaHeight: Int, modifier: M
                 // 画面区域的触摸转发给侧窗里的应用，让应用可以直接操作。
                 setOnTouchListener { view, event ->
                     if (event.actionMasked in TOUCH_ACTIONS) {
-                        LauncherWindows.injectTouch(index, event.actionMasked, event.x, event.y)
+                        LauncherWindows.injectTouch(index, event.actionMasked, event.x, event.y, view.width, view.height)
                     }
                     true
                 }

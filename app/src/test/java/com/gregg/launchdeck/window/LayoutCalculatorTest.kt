@@ -1,6 +1,7 @@
 package com.gregg.launchdeck.window
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -77,23 +78,19 @@ class LayoutCalculatorTest {
     }
 
     @Test
-    fun 虚拟屏幕分辨率为显示区域的两倍且密度按393逻辑宽度计算() {
-        // 侧窗宽 346 -> 虚拟宽 692，密度 692 * 160 / 393 = 281.98 -> 282
-        val spec = LayoutCalculator.virtualDisplayFor(346, 962)
+    fun 虚拟屏幕的尺寸和密度与主屏幕相同() {
+        val spec = LayoutCalculator.virtualDisplayFor(1440, 3136, 560)
 
-        assertEquals(692, spec.width)
-        assertEquals(1924, spec.height)
-        assertEquals(282, spec.densityDpi)
+        assertEquals(1440, spec.width)
+        assertEquals(3136, spec.height)
+        assertEquals(560, spec.densityDpi)
     }
 
     @Test
-    fun 虚拟屏幕密度下限为120() {
-        // 宽 100 -> 虚拟宽 200，密度 200 * 160 / 393 = 81.4 -> 81，低于下限
-        val spec = LayoutCalculator.virtualDisplayFor(100, 100)
-
-        assertEquals(200, spec.width)
-        assertEquals(200, spec.height)
-        assertEquals(120, spec.densityDpi)
+    fun 虚拟屏幕的尺寸和密度必须为正数() {
+        assertThrows(IllegalArgumentException::class.java) { LayoutCalculator.virtualDisplayFor(0, 3136, 560) }
+        assertThrows(IllegalArgumentException::class.java) { LayoutCalculator.virtualDisplayFor(1440, 0, 560) }
+        assertThrows(IllegalArgumentException::class.java) { LayoutCalculator.virtualDisplayFor(1440, 3136, 0) }
     }
 
     private fun assertNoOverlap(a: Bounds, b: Bounds) {
