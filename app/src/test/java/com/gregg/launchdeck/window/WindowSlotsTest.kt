@@ -156,4 +156,37 @@ class WindowSlotsTest {
         assertEquals(20, slots.occupantAt(SlotPosition.Side(1)))
         assertEquals(30, slots.occupantAt(SlotPosition.Side(2)))
     }
-}
+
+    // ---------- 点击空侧窗加号：把主窗口应用移到侧窗 ----------
+
+    @Test
+    fun 主窗口应用可以移到指定的空侧窗() {
+        val slots = WindowSlots<Int>(mainOccupant = 100, sideOccupant0 = 10)
+
+        val moved = slots.moveMainToSide(2)
+
+        assertEquals(100, moved)
+        assertNull(slots.occupantAt(SlotPosition.Main))
+        assertEquals(10, slots.occupantAt(SlotPosition.Side(0)))
+        assertNull(slots.occupantAt(SlotPosition.Side(1)))
+        assertEquals(100, slots.occupantAt(SlotPosition.Side(2)))
+    }
+
+    @Test
+    fun 主窗口为空时移到侧窗不做改动() {
+        val slots = WindowSlots<Int>(sideOccupant0 = 10)
+
+        assertNull(slots.moveMainToSide(1))
+        assertNull(slots.occupantAt(SlotPosition.Main))
+        assertEquals(10, slots.occupantAt(SlotPosition.Side(0)))
+        assertNull(slots.occupantAt(SlotPosition.Side(1)))
+    }
+
+    @Test
+    fun 目标侧窗已被占用时移到侧窗不做改动() {
+        val slots = WindowSlots<Int>(mainOccupant = 100, sideOccupant1 = 20)
+
+        assertNull(slots.moveMainToSide(1))
+        assertEquals(100, slots.occupantAt(SlotPosition.Main))
+        assertEquals(20, slots.occupantAt(SlotPosition.Side(1)))
+    }}

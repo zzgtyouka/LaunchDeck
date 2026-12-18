@@ -86,6 +86,8 @@ class LauncherActivity : ComponentActivity() {
         readSettings()
         refreshKey++
         LauncherWindows.refresh()
+        // 作为默认桌面按 HOME 回来时，系统会把主窗口里的应用盖住，这里把它带回前台继续显示。
+        LauncherWindows.bringMainToFront()
         prerequisites = checkPrerequisites()
         showOnboarding = !settings.onboardingDone
     }

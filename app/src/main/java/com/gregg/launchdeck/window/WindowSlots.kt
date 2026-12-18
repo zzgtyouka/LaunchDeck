@@ -121,6 +121,21 @@ class WindowSlots<T>(
         return SwapResult(sideIndex, fromSide, fromMain)
     }
 
+    /**
+     * 点击空侧窗上的加号：把主窗口的应用移到这个侧窗，主窗口变为空。
+     * 主窗口为空或该侧窗已被占用时不做改动，返回 null。
+     */
+    fun moveMainToSide(sideIndex: Int): T? {
+        require(sideIndex in 0 until SlotPosition.SIDE_COUNT) {
+            "侧窗编号必须在 0 到 ${SlotPosition.SIDE_COUNT - 1} 之间，实际为 $sideIndex"
+        }
+        val fromMain = main ?: return null
+        if (sides[sideIndex] != null) return null
+        sides[sideIndex] = fromMain
+        main = null
+        return fromMain
+    }
+
     /** 清空指定位置，返回被清掉的占用者；该位置原本为空时返回空，其他位置不变。 */
     fun clear(position: SlotPosition): T? {
         val occupant = occupantAt(position)

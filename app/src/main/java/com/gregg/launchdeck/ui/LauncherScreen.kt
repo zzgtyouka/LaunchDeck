@@ -291,13 +291,18 @@ private fun SideWindow(state: WindowState, index: Int, modifier: Modifier) {
                     )
                 }
                 when {
-                    // 没有应用时用不透明的遮罩盖住还没有画面的接收端。
-                    app == null -> Box(Modifier.fillMaxSize().background(EmptySideColor)) {
+                    // 没有应用时用不透明的遮罩盖住还没有画面的接收端，中间显示加号：点击把主窗口里的应用移进来。
+                    app == null -> Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(EmptySideColor)
+                            .clickable { LauncherWindows.moveMainToSide(index) },
+                        contentAlignment = Alignment.Center,
+                    ) {
                         Text(
-                            text = "侧窗 ${index + 1}",
-                            color = Color(0xFF6E6E78),
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.align(Alignment.Center),
+                            text = "＋",
+                            color = Color(0xFF9A9AA6),
+                            style = MaterialTheme.typography.displaySmall,
                         )
                     }
 

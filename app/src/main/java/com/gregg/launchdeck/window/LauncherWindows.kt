@@ -141,6 +141,26 @@ object LauncherWindows {
                 .onFailure { Log.w(TAG, "主窗口应用带回前台失败", it) }
         }
     }
+    /** 点击空侧窗上的加号：把主窗口里的应用移到该侧窗，主窗口空出来显示桌面。 */
+    fun moveMainToSide(index: Int) {
+        executor.execute {
+            val app = _state.value.main ?: return@execute
+            if (_state.value.sides[index] != null) return@execute
+            runCatching {
+                val shell = obtainShell() ?: throw IllegalStateException("窗口功能不可用")
+                val display = sideDisplays[index]
+                check(display >= 0) { "侧窗还没有准备好" }
+                // 先把任务移到虚拟屏幕，成功后再更新窗口记录，失败时状态不变。
+                move(shell, app, display)
+                slots.moveMainToSide(index)
+            }.onFailure {
+                notice("移动窗口失败", it)
+                syncFromSystem(obtainShell())
+            }
+            publish()
+        }
+    }
+
     /** 点击侧窗的标题栏：与主窗口互换；画面失效的侧窗则在原位置重新打开。 */
     fun tapSide(index: Int) {
         executor.execute {
