@@ -1,0 +1,10 @@
+# Gradle 构建产物
+.gradle/
+build/
+# 本机专属配置，不进仓库
+local.properties
+.idea/
+*.iml
+# 系统文件
+.DS_Store
+Thumbs.db
