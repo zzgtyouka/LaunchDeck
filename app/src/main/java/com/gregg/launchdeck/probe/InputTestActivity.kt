@@ -25,6 +25,7 @@ class InputTestActivity : Activity() {
         )
         root.addView(
             EditText(this).apply {
+                id = com.gregg.launchdeck.R.id.input_test_edit
                 hint = "在这里输入"
                 textSize = 20f
             },

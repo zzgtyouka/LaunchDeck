@@ -1,30 +1,35 @@
 package com.gregg.launchdeck.shell
 
 import android.app.ActivityOptions
-import android.graphics.Rect
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Rect
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
 import android.os.SystemClock
+import android.provider.Settings
 import android.util.Log
 import android.view.InputDevice
 import android.view.InputEvent
 import android.view.MotionEvent
 import android.view.Surface
+
 import java.util.concurrent.CountDownLatch
 
 /**
  * 运行在系统 shell 身份进程中的服务。
- * 负责创建虚拟屏幕、把应用启动到虚拟屏幕、向虚拟屏幕注入触摸。
+ * 负责创建虚拟屏幕、启动和移动应用、注入触摸、管理任务。
  */
 class ShellUserService : IShellService.Stub() {
 
     companion object {
         private const val TAG = "LaunchDeckShell"
+        private const val DEFAULT_DISPLAY = 0
 
         // 仅显示自己的内容，不镜像主屏。
         private const val FLAG_OWN_CONTENT_ONLY = 1 shl 3
@@ -34,27 +39,42 @@ class ShellUserService : IShellService.Stub() {
         private const val FLAG_ROTATES_WITH_CONTENT = 1 shl 8
         private const val FLAG_SHOULD_SHOW_SYSTEM_DECORATIONS = 1 shl 10
         private const val FLAG_OWN_FOCUS = 1 shl 12
+
+        // 自由窗口模式的编号：不是公开常量。
+        private const val WINDOWING_MODE_FREEFORM = 5
+        private const val WINDOWING_MODE_FULLSCREEN = 1
+        // 系统中用来表示不限屏幕的编号。
+        private const val ANY_DISPLAY = -1
     }
 
     /** 专用线程：获取系统上下文和执行相关操作都放在这里。 */
     private val thread = HandlerThread("launchdeck-shell").apply { start() }
     private val handler = Handler(thread.looper)
     private var context: Context? = null
-    private var virtualDisplay: VirtualDisplay? = null
 
-    override fun createDisplay(surface: Surface, width: Int, height: Int, densityDpi: Int): Int {
+    /** 所有虚拟屏幕，按屏幕编号管理。 */
+    private val displays = mutableMapOf<Int, VirtualDisplay>()
+
+    override fun createDisplay(name: String, surface: Surface, width: Int, height: Int, densityDpi: Int): Int {
         return onThread {
-            releaseOnThread()
             val flags = FLAG_OWN_CONTENT_ONLY or FLAG_SUPPORTS_TOUCH or FLAG_ROTATES_WITH_CONTENT or
                 FLAG_SHOULD_SHOW_SYSTEM_DECORATIONS or FLAG_OWN_FOCUS
             val manager = obtainContext().getSystemService(DisplayManager::class.java)
                 ?: throw IllegalStateException("无法获取显示管理服务")
             val display = manager.createVirtualDisplay(
-                "LaunchDeckProbe", width, height, densityDpi, surface, flags,
+                name, width, height, densityDpi, surface, flags,
             ) ?: throw IllegalStateException("创建虚拟屏幕返回空结果")
-            virtualDisplay = display
-            Log.i(TAG, "虚拟屏幕已创建，编号 ${display.display.displayId}，尺寸 ${width}x${height}")
-            display.display.displayId
+            val id = display.display.displayId
+            displays[id] = display
+            Log.i(TAG, "虚拟屏幕 $name 已创建，编号 $id，尺寸 ${width}x$height，密度 $densityDpi")
+            id
+        }
+    }
+
+    override fun releaseDisplay(displayId: Int) {
+        onThread {
+            displays.remove(displayId)?.release()
+            Log.i(TAG, "虚拟屏幕 $displayId 已释放")
         }
     }
 
@@ -70,15 +90,116 @@ class ShellUserService : IShellService.Stub() {
     override fun startActivityInBounds(intent: Intent, left: Int, top: Int, right: Int, bottom: Int) {
         onThread {
             val options = ActivityOptions.makeBasic()
-            // 自由窗口模式的编号 5 不是公开常量，通过反射设置。
-            ActivityOptions::class.java
-                .getMethod("setLaunchWindowingMode", Int::class.javaPrimitiveType)
-                .invoke(options, 5)
+            ActivityOptions::class.java.getMethod("setLaunchWindowingMode", Int::class.javaPrimitiveType).invoke(options, WINDOWING_MODE_FREEFORM)
             options.setLaunchBounds(Rect(left, top, right, bottom))
             launch(intent, options)
             Log.i(TAG, "已请求以固定窗口启动 ${intent.component ?: intent.action}，范围 ($left,$top)-($right,$bottom)")
         }
     }
+
+    override fun moveTask(taskId: Int, displayId: Int, left: Int, top: Int, right: Int, bottom: Int) {
+        onThread {
+            if (displayId == DEFAULT_DISPLAY) {
+                // 先回到主屏幕，再改成自由窗口并调整到指定范围。
+                moveRootTask(taskId, displayId)
+                val token = tokenOf(taskId) ?: throw IllegalStateException("找不到任务 $taskId 的窗口令牌")
+                // 先只切换窗口模式，再单独调整范围：两步放在同一个事务里时，最终位置会偏离请求值。
+                val transaction = newTransaction()
+                call(transaction, "setWindowingMode", token, WINDOWING_MODE_FREEFORM)
+                applyTransaction(transaction)
+                resizeTaskOnThread(taskId, left, top, right, bottom)
+                Log.i(TAG, "任务 $taskId 已移到主屏幕并设为自由窗口 ($left,$top)-($right,$bottom)")
+            } else {
+                moveRootTask(taskId, displayId)
+                // 虚拟屏幕上的应用占满整块屏幕。
+                val token = tokenOf(taskId)
+                if (token != null) {
+                    val transaction = newTransaction()
+                    call(transaction, "setWindowingMode", token!!, WINDOWING_MODE_FULLSCREEN)
+                    applyTransaction(transaction)
+                }
+                Log.i(TAG, "任务 $taskId 已移到虚拟屏幕 $displayId")
+            }
+        }
+    }
+
+    override fun moveTaskToFront(taskId: Int) {
+        onThread {
+            val manager = taskManager()
+            val method = manager.javaClass.methods.first { it.name == "moveTaskToFront" && it.parameterCount == 2 }
+            method.invoke(manager, taskId, 0)
+            Log.i(TAG, "已把任务 $taskId 带到前台")
+        }
+    }
+
+    override fun resizeTask(taskId: Int, left: Int, top: Int, right: Int, bottom: Int) {
+        onThread { resizeTaskOnThread(taskId, left, top, right, bottom) }
+    }
+
+    private fun resizeTaskOnThread(taskId: Int, left: Int, top: Int, right: Int, bottom: Int) {
+        val manager = taskManager()
+        val method = manager.javaClass.methods.first { it.name == "resizeTask" && it.parameterCount == 3 }
+        method.invoke(manager, taskId, Rect(left, top, right, bottom), 0)
+        Log.i(TAG, "已调整任务 $taskId 的范围 ($left,$top)-($right,$bottom)")
+    }
+
+    override fun getTasks(max: Int): List<TaskRecord> {
+        return onThread { rawTasks(max).mapNotNull { recordOf(it) } }
+    }
+
+    /**
+     * 调用系统的任务列表接口，返回原始的任务信息。
+     * 接口签名随系统版本变化，这里按参数类型适配：第 1 个整数是返回条数上限，第 3 个整数是屏幕编号。
+     */
+    private fun rawTasks(max: Int): List<*> {
+        val manager = taskManager()
+        val method = manager.javaClass.methods
+            .filter { it.name == "getTasks" && it.returnType == List::class.java }
+            .maxByOrNull { it.parameterCount }
+            ?: throw IllegalStateException("找不到读取任务列表的方法")
+        Log.i(TAG, "任务列表接口：$method")
+        val intCount = method.parameterTypes.count { it == Int::class.javaPrimitiveType }
+        var intIndex = 0
+        val arguments = method.parameterTypes.map { type ->
+            when (type) {
+                Int::class.javaPrimitiveType -> {
+                    val index = intIndex++
+                    when (index) {
+                        0 -> max
+                        // 屏幕编号：传“不限屏幕”，这样虚拟屏幕上的任务也能读到。
+                        // 最后一个整数是屏幕编号。
+                        intCount - 1 -> ANY_DISPLAY
+                        else -> 0
+                    }
+                }
+                // 布尔参数：不过滤、不排除任何类型。
+                Boolean::class.javaPrimitiveType -> false
+                Long::class.javaPrimitiveType -> 0L as Any?
+                else -> null
+            }
+        }.toTypedArray()
+        return method.invoke(manager, *arguments) as? List<*> ?: emptyList<Any>()
+    }
+
+    override fun removeTask(taskId: Int) {
+        onThread {
+            val manager = taskManager()
+            val method = manager.javaClass.methods
+                .filter { it.name == "removeTask" && it.parameterTypes.firstOrNull() == Int::class.javaPrimitiveType }
+                .minByOrNull { it.parameterCount }
+                ?: throw IllegalStateException("找不到结束任务的方法")
+            val arguments: List<Any?> = method.parameterTypes.map { type: Class<*> ->
+                when (type) {
+                    Int::class.javaPrimitiveType -> if (type == method.parameterTypes[0]) taskId else 0
+                    Boolean::class.javaPrimitiveType -> true
+                    else -> null
+                }
+            }.toList()
+            method.invoke(manager, *arguments.toTypedArray())
+            Log.i(TAG, "已结束任务 $taskId")
+        }
+    }
+
     override fun injectPointer(displayId: Int, action: Int, pointerX: Float, pointerY: Float) {
         onThread {
             val now = SystemClock.uptimeMillis()
@@ -107,33 +228,101 @@ class ShellUserService : IShellService.Stub() {
                 .getMethod("injectInputEvent", InputEvent::class.java, Int::class.javaPrimitiveType)
                 .invoke(inputManager, event, 0) as Boolean
             event.recycle()
-            Log.i(TAG, "注入触摸 action=$action 坐标=($pointerX,$pointerY) display=$displayId accepted=$accepted")
+            if (!accepted) Log.w(TAG, "触摸事件未被系统接受：display=$displayId action=$action")
         }
     }
 
-    override fun releaseDisplay() {
-        onThread { releaseOnThread() }
+    override fun putGlobalSetting(name: String, value: Int) {
+        onThread {
+            Settings.Global.putInt(obtainContext().contentResolver, name, value)
+            Log.i(TAG, "已写入全局设置 $name=$value")
+        }
     }
 
     override fun destroy() {
-        onThread { releaseOnThread() }
+        onThread {
+            displays.values.forEach { it.release() }
+            displays.clear()
+        }
         thread.quitSafely()
         Log.i(TAG, "服务进程退出")
         Runtime.getRuntime().exit(0)
     }
 
+    /** 把任务的根任务移到指定屏幕。 */
+    private fun moveRootTask(taskId: Int, displayId: Int) {
+        val manager = taskManager()
+        val method = manager.javaClass.methods
+            .filter { it.name == "moveRootTaskToDisplay" && it.parameterCount == 2 }
+            .firstOrNull()
+            ?: throw IllegalStateException(
+                "找不到移动任务到屏幕的方法，可用方法：" +
+                    manager.javaClass.methods.map { it.name }.toSortedSet().joinToString(","),
+            )
+        method.invoke(manager, taskId, displayId)
+    }
+
+    /** 查找任务对应的窗口令牌，用于调整窗口模式和大小。 */
+    private fun tokenOf(taskId: Int): Any? {
+        val info = rawTasks(100).firstOrNull { recordOf(it)?.taskId == taskId } ?: return null
+        return runCatching { info.javaClass.getField("token").get(info) }.getOrNull()
+    }
+
+    // 调整窗口模式和大小需要用到窗口容器事务，这些类不是公开接口，只能通过反射调用。
+
+    private fun newTransaction(): Any = Class.forName("android.window.WindowContainerTransaction").getConstructor().newInstance()
+
+    private fun call(target: Any, name: String, vararg arguments: Any) {
+        val method = target.javaClass.methods
+            .filter { it.name == name && it.parameterCount == arguments.size }
+            // 基本类型参数不能用实例判断，按“整数对整数”的方式比较。
+            .firstOrNull { method ->
+                method.parameterTypes.zip(arguments).all { (type, value) ->
+                    if (type.isPrimitive) type == Int::class.javaPrimitiveType && value is Int else type.isInstance(value)
+                }
+            }
+            ?: throw IllegalStateException("找不到方法 $name，可用：" + target.javaClass.methods.map { it.name }.toSortedSet().joinToString(","))
+        method.invoke(target, *arguments)
+    }
+
+    private fun applyTransaction(transaction: Any) {
+        val organizer = Class.forName("android.window.WindowOrganizer").getConstructor().newInstance()
+        call(organizer, "applyTransaction", transaction)
+    }
+
+    /** 取任务管理服务的代理对象。 */
+    private fun taskManager(): Any {
+        return Class.forName("android.app.ActivityTaskManager").getMethod("getService").invoke(null)
+    }
+
+    /** 从系统的任务信息中取出需要的字段。 */
+    private fun recordOf(info: Any?): TaskRecord? {
+        // 列表元素类型未知，可能为空。
+        info ?: return null
+        val type = info.javaClass
+        fun field(name: String): Any? = runCatching { type.getField(name).get(info) }.getOrNull()
+        val taskId = field("taskId") as? Int ?: return null
+        val top = field("topActivity") as? ComponentName ?: return null
+        return TaskRecord().apply {
+            this.taskId = taskId
+            this.packageName = top.packageName
+            this.displayId = field("displayId") as? Int ?: 0
+            this.topActivity = top.flattenToString()
+        }
+    }
+
+
     /** 通过任务管理服务启动应用，并明确声明调用方是调试 shell。 */
     private fun launch(intent: Intent, options: ActivityOptions) {
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         // 通过上下文启动应用时，系统会把调用方识别为 android 包并拒绝，所以直接调用任务管理服务。
-        val manager = Class.forName("android.app.ActivityTaskManager")
-            .getMethod("getService").invoke(null)
+        val manager = taskManager()
         val method = manager.javaClass.methods
             .filter { it.name == "startActivityAsUser" && it.parameterTypes.contains(Intent::class.java) }
             .maxByOrNull { it.parameterCount }
             ?: throw IllegalStateException("找不到启动应用的方法")
         var stringIndex = 0
-        val arguments = method.parameterTypes.map { type ->
+        val arguments = method.parameterTypes.map { type: Class<*> ->
             when {
                 type == Intent::class.java -> intent
                 type == android.os.Bundle::class.java -> options.toBundle()
@@ -144,10 +333,6 @@ class ShellUserService : IShellService.Stub() {
             }
         }.toTypedArray()
         method.invoke(manager, *arguments)
-    }
-    private fun releaseOnThread() {
-        virtualDisplay?.release()
-        virtualDisplay = null
     }
 
     /** 取系统上下文：当前进程不是普通应用进程，需要通过系统内部类获取。 */
@@ -179,5 +364,4 @@ class ShellUserService : IShellService.Stub() {
         latch.await()
         return result!!.getOrThrow()
     }
-
 }
