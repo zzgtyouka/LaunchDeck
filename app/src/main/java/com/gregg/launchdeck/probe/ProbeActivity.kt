@@ -11,6 +11,7 @@ import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.ViewGroup
 import android.widget.Button
+import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -41,28 +42,33 @@ class ProbeActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(0xFF101014.toInt())
         }
-        surfaceView = SurfaceView(this).apply {
-            setBackgroundColor(0xFF202028.toInt())
-            setOnTouchListener { _, event ->
-                forwardTouch(event)
-                true
-            }
-            holder.addCallback(object : SurfaceHolder.Callback {
-                override fun surfaceCreated(holder: SurfaceHolder) {
-                    surfaceReady = true
-                    holder.setFixedSize(holder.surfaceFrame.width(), holder.surfaceFrame.height())
-                    show("画面接收区域已就绪，可创建虚拟屏幕")
-                }
-
-                override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) = Unit
-
-                override fun surfaceDestroyed(holder: SurfaceHolder) {
-                    surfaceReady = false
-                }
-            })
+        // 显示画面用的组件本身不设置背景，也不固定尺寸，
+        // 与系统投屏功能的用法保持一致，由虚拟屏幕直接向它输出画面。
+        surfaceView = SurfaceView(this)
+        surfaceView.setOnTouchListener { _, event ->
+            forwardTouch(event)
+            true
         }
+        surfaceView.holder.addCallback(object : SurfaceHolder.Callback {
+            override fun surfaceCreated(holder: SurfaceHolder) {
+                surfaceReady = true
+                show("画面接收区域已就绪，可创建虚拟屏幕")
+            }
+
+            override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) = Unit
+
+            override fun surfaceDestroyed(holder: SurfaceHolder) {
+                surfaceReady = false
+            }
+        })
         root.addView(
-            surfaceView,
+            FrameLayout(this).apply {
+                setBackgroundColor(0xFF202028.toInt())
+                addView(
+                    surfaceView,
+                    FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
+                )
+            },
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f),
         )
 
@@ -168,7 +174,9 @@ class ProbeActivity : Activity() {
             else -> return
         }
         try {
-            ShellConnection.service?.injectPointer(displayId, event.actionMasked, event.x, event.y)
+            val service = ShellConnection.service
+            Log.d(TAG, "forward action=${event.actionMasked} at=(${event.x},${event.y}) service=${service != null}")
+            service?.injectPointer(displayId, event.actionMasked, event.x, event.y)
         } catch (e: Exception) {
             show("触摸转发失败", e)
         }

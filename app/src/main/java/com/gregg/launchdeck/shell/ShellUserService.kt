@@ -27,9 +27,12 @@ class ShellUserService : IShellService.Stub() {
 
         // 仅显示自己的内容，不镜像主屏。
         private const val FLAG_OWN_CONTENT_ONLY = 1 shl 3
-        // 以下两项不是公开常量：支持触摸、拥有自己的输入焦点。
+        // 支持触摸：不是公开常量。
         private const val FLAG_SUPPORTS_TOUCH = 1 shl 6
-        private const val FLAG_OWN_FOCUS = 1 shl 14
+        // 随内容旋转、显示系统界面元素（状态栏、输入法等）、拥有自己的输入焦点。
+        private const val FLAG_ROTATES_WITH_CONTENT = 1 shl 8
+        private const val FLAG_SHOULD_SHOW_SYSTEM_DECORATIONS = 1 shl 10
+        private const val FLAG_OWN_FOCUS = 1 shl 12
     }
 
     /** 专用线程：获取系统上下文和执行相关操作都放在这里。 */
@@ -41,7 +44,8 @@ class ShellUserService : IShellService.Stub() {
     override fun createDisplay(surface: Surface, width: Int, height: Int, densityDpi: Int): Int {
         return onThread {
             releaseOnThread()
-            val flags = FLAG_OWN_CONTENT_ONLY or FLAG_SUPPORTS_TOUCH or FLAG_OWN_FOCUS
+            val flags = FLAG_OWN_CONTENT_ONLY or FLAG_SUPPORTS_TOUCH or FLAG_ROTATES_WITH_CONTENT or
+                FLAG_SHOULD_SHOW_SYSTEM_DECORATIONS or FLAG_OWN_FOCUS
             val manager = obtainContext().getSystemService(DisplayManager::class.java)
                 ?: throw IllegalStateException("无法获取显示管理服务")
             val display = manager.createVirtualDisplay(
@@ -58,15 +62,38 @@ class ShellUserService : IShellService.Stub() {
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             val options = ActivityOptions.makeBasic()
             options.setLaunchDisplayId(displayId)
-            obtainContext().startActivity(intent, options.toBundle())
-            Log.i(TAG, "已请求在虚拟屏幕 $displayId 上启动 ${intent.component}")
+            // 通过上下文启动应用时，系统会把调用方识别为 android 包并拒绝。
+            // 这里直接调用任务管理服务，并明确声明调用方是调试 shell。
+            val manager = Class.forName("android.app.ActivityTaskManager")
+                .getMethod("getService").invoke(null)
+            val method = manager.javaClass.methods
+                .filter { it.name == "startActivityAsUser" && it.parameterTypes.contains(Intent::class.java) }
+                .maxByOrNull { it.parameterCount }
+                ?: throw IllegalStateException("找不到启动应用的方法")
+            var stringIndex = 0
+            val arguments = method.parameterTypes.map { type ->
+                when {
+                    type == Intent::class.java -> intent
+                    type == android.os.Bundle::class.java -> options.toBundle()
+                    type == String::class.java -> if (stringIndex++ == 0) "com.android.shell" else null
+                    // 请求码、启动标志和用户编号：均取 0，即主用户。
+                    type == Int::class.javaPrimitiveType -> 0
+                    else -> null
+                }
+            }.toTypedArray()
+            method.invoke(manager, *arguments)
+            Log.i(TAG, "已请求在虚拟屏幕 $displayId 上启动 ${intent.component}，方法参数 ${method.parameterTypes.joinToString()}")
         }
     }
 
     override fun injectPointer(displayId: Int, action: Int, pointerX: Float, pointerY: Float) {
         onThread {
             val now = SystemClock.uptimeMillis()
-            val properties = MotionEvent.PointerProperties().apply { toolType = MotionEvent.TOOL_TYPE_FINGER }
+            // 手指编号必须显式设置为 0，默认值 -1 会被系统判定为无效事件。
+            val properties = MotionEvent.PointerProperties().apply {
+                id = 0
+                toolType = MotionEvent.TOOL_TYPE_FINGER
+            }
             val coords = MotionEvent.PointerCoords().apply {
                 x = pointerX
                 y = pointerY
@@ -81,11 +108,13 @@ class ShellUserService : IShellService.Stub() {
                 .invoke(event, displayId)
             val inputManager = obtainContext().getSystemService(Context.INPUT_SERVICE)
                 ?: throw IllegalStateException("无法获取输入管理服务")
-            // 注入输入事件的方法不是公开接口，通过反射调用；模式 2 表示不等待处理结果。
-            inputManager.javaClass
+            // 注入输入事件的方法不是公开接口，通过反射调用。
+            // 模式 0 表示发出后立即返回：不能等待对方处理，否则对方与本应用同进程时会互相等待而死锁。
+            val accepted = inputManager.javaClass
                 .getMethod("injectInputEvent", InputEvent::class.java, Int::class.javaPrimitiveType)
-                .invoke(inputManager, event, 2)
+                .invoke(inputManager, event, 0) as Boolean
             event.recycle()
+            Log.i(TAG, "注入触摸 action=$action 坐标=($pointerX,$pointerY) display=$displayId accepted=$accepted")
         }
     }
 
@@ -110,7 +139,12 @@ class ShellUserService : IShellService.Stub() {
         context?.let { return it }
         val threadClass = Class.forName("android.app.ActivityThread")
         val activityThread = threadClass.getMethod("systemMain").invoke(null)
-        val result = threadClass.getMethod("getSystemContext").invoke(activityThread) as Context
+        val systemContext = threadClass.getMethod("getSystemContext").invoke(activityThread) as Context
+        // 系统上下文报告的包名是 android，与本进程的实际身份不一致，会被系统拒绝。
+        // 调试 shell 身份对应的包名是 com.android.shell，用它创建对应的上下文。
+        val result = systemContext.createPackageContext(
+            "com.android.shell", Context.CONTEXT_IGNORE_SECURITY,
+        )
         context = result
         return result
     }
