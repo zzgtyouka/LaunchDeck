@@ -30,6 +30,7 @@ object AppFilterParser {
         }
 
         val drawables = LinkedHashMap<String, String>()
+        val packageDrawables = LinkedHashMap<String, String>()
         val iconBacks = ArrayList<String>()
         var iconMask: String? = null
         var iconUpon: String? = null
@@ -47,6 +48,8 @@ object AppFilterParser {
                     val rawClass = match.groupValues[2]
                     val className = if (rawClass.startsWith('.')) packageName + rawClass else rawClass
                     drawables["$packageName/$className"] = drawable
+                    // 每个应用只记录第一个条目，与系统桌面的做法一致。
+                    packageDrawables.putIfAbsent(packageName, drawable)
                 }
                 "iconback" -> {
                     // 背景图的属性名是 img、img1、img2……按属性顺序收集。
@@ -63,7 +66,7 @@ object AppFilterParser {
                 "scale" -> element.attr("factor")?.toFloatOrNull()?.let { scale = it }
             }
         }
-        return AppFilter(drawables, iconBacks, iconMask, iconUpon, scale)
+        return AppFilter(drawables, packageDrawables, iconBacks, iconMask, iconUpon, scale)
     }
 
     /** 读取属性值，属性名不区分大小写；缺失或为空时返回 null。 */

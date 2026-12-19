@@ -196,4 +196,30 @@ class AppFilterParserTest {
         assertNull(AppFilter.FAILED.drawableFor("com.android.settings", "com.android.settings.Settings"))
         assertTrue(AppFilter.FAILED.parseFailed)
     }
+
+    @Test
+    fun 严格匹配先按组件再按应用回退() {
+        val filter = AppFilterParser.parse(full)
+
+        assertEquals("icon_settings", filter.drawableFor("com.android.settings", "com.android.settings.Settings", strict = true))
+        // 启动页面类名与图标包里的条目不同：改用图标包里这个应用的第一个条目，与系统桌面的做法一致。
+        assertEquals("icon_settings", filter.drawableFor("com.android.settings", "com.android.settings.Other", strict = true))
+        // 图标包里没有这个应用时不回退。
+        assertNull(filter.drawableFor("not.installed", "not.installed.Main", strict = true))
+    }
+
+    @Test
+    fun 严格匹配回退时使用应用的第一条条目() {
+        val filter = AppFilterParser.parse(
+            """
+            <resources>
+                <item component="ComponentInfo{com.a/com.a.old.MainActivity}" drawable="icon_a_main"/>
+                <item component="ComponentInfo{com.a/com.a.old.SettingsActivity}" drawable="icon_a_settings"/>
+            </resources>
+            """.trimIndent()
+        )
+
+        assertEquals("icon_a_main", filter.drawableFor("com.a", "com.a.new.OtherActivity", strict = true))
+        assertEquals(mapOf("com.a" to "icon_a_main"), filter.packageDrawables)
+    }
 }

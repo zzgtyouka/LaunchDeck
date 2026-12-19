@@ -10,6 +10,7 @@ import android.hardware.display.VirtualDisplay
 import android.hardware.input.InputManager
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.IBinder
 import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
@@ -265,7 +266,33 @@ class ShellUserService : IShellService.Stub() {
             Log.i(TAG, "已写入全局设置 $name=$value")
         }
     }
+    /** 启动器进程的存活标志。 */
+    private var client: IBinder? = null
+
+    /** 是否已经开始退出，避免退出流程重复执行。 */
+    @Volatile
+    private var shuttingDown = false
+
+    /** 启动器进程退出时后台服务一并退出，它创建的虚拟屏幕随之释放。 */
+    private val clientDeath = IBinder.DeathRecipient {
+        Log.i(TAG, "启动器进程已退出，服务进程随之退出")
+        shutdown()
+    }
+
+    override fun watchClient(client: IBinder?) {
+        this.client?.unlinkToDeath(clientDeath, 0)
+        this.client = client
+        client?.linkToDeath(clientDeath, 0)
+    }
+
     override fun destroy() {
+        shutdown()
+    }
+
+    /** 释放全部虚拟屏幕并结束本进程。 */
+    private fun shutdown() {
+        if (shuttingDown) return
+        shuttingDown = true
         onThread {
             displays.values.forEach { it.release() }
             displays.clear()

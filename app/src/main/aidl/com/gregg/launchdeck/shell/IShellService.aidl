@@ -45,6 +45,9 @@ interface IShellService {
     /** 写入系统全局设置。 */
     void putGlobalSetting(String name, int value);
 
+    /** 登记启动器进程的存活标志：启动器进程退出时，本服务随之退出并释放它创建的全部虚拟屏幕。 */
+    void watchClient(IBinder client);
+
     /** 结束本服务进程。 */
     void destroy();
 }

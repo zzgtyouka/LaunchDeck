@@ -3,6 +3,7 @@ package com.gregg.launchdeck.shell
 import android.content.ComponentName
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
+import android.os.Binder
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
@@ -27,7 +28,10 @@ object ShellConnection {
         .daemon(false)
         .processNameSuffix("shell")
         .debuggable(BuildConfig.DEBUG)
-        .version(1)
+        .version(2)
+
+    /** 启动器进程的存活标志，交给后台服务登记；本进程退出时后台服务随之退出。 */
+    private val clientToken = Binder()
 
     @Volatile
     var service: IShellService? = null
@@ -60,6 +64,8 @@ object ShellConnection {
         override fun onServiceConnected(name: ComponentName, binder: IBinder) {
             service = IShellService.Stub.asInterface(binder)
             binder.linkToDeath(binderListener, 0)
+            // 旧的后台服务不会自行退出，它创建的虚拟屏幕会一直占用；本进程退出时让服务一并退出。
+            runCatching { service?.watchClient(clientToken) }
             finishWaiting(null)
             // 首次连接和断开后的重新连接都通知监听者。
             mainHandler.post { listeners.toList().forEach { it(true) } }

@@ -10,6 +10,7 @@ import android.view.ViewGroup
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.lifecycle.lifecycleScope
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -17,12 +18,15 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.gregg.launchdeck.iconpack.IconMask
 import com.gregg.launchdeck.settings.AppSettings
 import com.gregg.launchdeck.window.LauncherWindows
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import rikka.shizuku.Shizuku
 
@@ -32,6 +36,8 @@ class LauncherActivity : ComponentActivity() {
     private val settings by lazy { AppSettings(this) }
     private var sidesOnLeft by mutableStateOf(false)
     private var iconPack by mutableStateOf("")
+    private var iconMask by mutableStateOf<IconMask?>(null)
+    private var iconSize by mutableFloatStateOf(AppSettings.DEFAULT_ICON_SIZE)
     private var refreshKey by mutableIntStateOf(0)
     private var prerequisites by mutableStateOf(Prerequisites())
     private var showOnboarding by mutableStateOf(false)
@@ -47,6 +53,8 @@ class LauncherActivity : ComponentActivity() {
                 LauncherScreen(
                     sidesOnLeft = sidesOnLeft,
                     iconPack = iconPack,
+                    iconMask = iconMask,
+                    iconSize = iconSize,
                     refreshKey = refreshKey,
                     onOpenSettings = { startActivity(Intent(this, SettingsActivity::class.java)) },
                 )
@@ -117,6 +125,10 @@ class LauncherActivity : ComponentActivity() {
     private fun readSettings() {
         sidesOnLeft = settings.sidesOnLeft
         iconPack = settings.iconPack
+        iconMask = settings.iconShape
+        iconSize = settings.iconSize
+        // 系统桌面的图标方式可能已变化（更换了图标包、主题或图标形状），在后台线程重新读取。
+        lifecycleScope.launch(Dispatchers.IO) { AppIcons.refreshSystemIconPack(applicationContext) }
     }
 
     /** 打开系统的默认桌面设置页，由用户在系统界面里选择本启动器。 */

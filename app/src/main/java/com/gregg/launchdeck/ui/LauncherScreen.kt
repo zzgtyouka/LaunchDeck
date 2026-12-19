@@ -67,6 +67,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.gregg.launchdeck.apps.AppCatalog
 import com.gregg.launchdeck.apps.AppEntry
+import com.gregg.launchdeck.iconpack.IconMask
 import com.gregg.launchdeck.shell.TaskRecord
 import com.gregg.launchdeck.window.LauncherWindows
 import com.gregg.launchdeck.window.RunningApp
@@ -99,6 +100,8 @@ private val NoticeColor = Color(0xCC4E342E)
 fun LauncherScreen(
     sidesOnLeft: Boolean,
     iconPack: String,
+    iconMask: IconMask?,
+    iconSize: Float,
     refreshKey: Int,
     onOpenSettings: () -> Unit,
 ) {
@@ -127,7 +130,8 @@ fun LauncherScreen(
     }
 
     // 主窗口有应用时，返回键用来关闭它并回到桌面。
-    BackHandler(enabled = state.main != null) { LauncherWindows.close(SlotPosition.Main) }
+    // 桌面上也始终接管返回，只是不做任何事：否则系统会把桌面当作普通页面关闭再重新打开，界面会闪一下。
+    BackHandler { if (state.main != null) LauncherWindows.close(SlotPosition.Main) }
 
     // 按比例算出的是像素数，要换算成密度无关像素再交给布局。
     val density = LocalDensity.current
@@ -144,7 +148,7 @@ fun LauncherScreen(
                 availableHeight = it.height
             },
     ) {
-        TaskBar(recents, apps, iconPack, Modifier.fillMaxWidth().height(taskBarHeight), openApp, onOpenSettings)
+        TaskBar(recents, apps, iconPack, iconMask, Modifier.fillMaxWidth().height(taskBarHeight), openApp, onOpenSettings)
         // 系统服务不可用时降级为普通桌面：顶部说明窗口功能不可用。
         if (!state.shellReady) {
             Text(
@@ -159,7 +163,7 @@ fun LauncherScreen(
         }
         Row(Modifier.fillMaxWidth().weight(1f)) {
             val sideColumn: @Composable (Modifier) -> Unit = { SideColumn(state, sideWidth, it) }
-            val mainArea: @Composable (Modifier) -> Unit = { MainArea(state, apps, iconPack, openApp, it) }
+            val mainArea: @Composable (Modifier) -> Unit = { MainArea(state, apps, iconPack, iconMask, iconSize, openApp, it) }
             if (sidesOnLeft) {
                 sideColumn(Modifier.fillMaxHeight())
                 mainArea(Modifier.weight(1f).fillMaxHeight())
@@ -185,6 +189,7 @@ private fun TaskBar(
     recents: List<TaskRecord>,
     apps: List<AppEntry>,
     iconPack: String,
+    iconMask: IconMask?,
     modifier: Modifier,
     openApp: (AppEntry) -> Unit,
     onOpenSettings: () -> Unit,
@@ -215,6 +220,7 @@ private fun TaskBar(
                 AppIcon(
                     component = component,
                     iconPack = iconPack,
+                    iconMask = iconMask,
                     modifier = Modifier
                         .padding(horizontal = 4.dp)
                         .size(40.dp)
@@ -450,6 +456,8 @@ private fun MainArea(
     state: WindowState,
     apps: List<AppEntry>,
     iconPack: String,
+    iconMask: IconMask?,
+    iconSize: Float,
     openApp: (AppEntry) -> Unit,
     modifier: Modifier,
 ) {
@@ -468,7 +476,7 @@ private fun MainArea(
             }
         }
         if (state.main == null) {
-            Desktop(apps, iconPack, openApp, Modifier.fillMaxSize())
+            Desktop(apps, iconPack, iconMask, iconSize, openApp, Modifier.fillMaxSize())
         }
         WindowTitle(
             app = state.main,
@@ -484,7 +492,7 @@ private fun MainArea(
 
 /** 桌面：四列应用图标，背景透出系统壁纸；右边缘是字母索引条。 */
 @Composable
-private fun Desktop(apps: List<AppEntry>, iconPack: String, openApp: (AppEntry) -> Unit, modifier: Modifier) {
+private fun Desktop(apps: List<AppEntry>, iconPack: String, iconMask: IconMask?, iconSize: Float, openApp: (AppEntry) -> Unit, modifier: Modifier) {
     val gridState = rememberLazyGridState()
     // 字母条只列出当前应用列表中实际出现的首字母，顺序与列表一致。
     val sections = remember(apps) { AlphabetIndex.starts(apps.map { it.section }) }
@@ -510,14 +518,16 @@ private fun Desktop(apps: List<AppEntry>, iconPack: String, openApp: (AppEntry) 
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             items(apps, key = { it.component.flattenToString() }) { app ->
+                // 整列都是点击区域；左右不留内边距，图标最大可以到一列的宽度。
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
+                        .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
                         .clickable { openApp(app) }
-                        .padding(6.dp),
+                        .padding(vertical = 6.dp),
                 ) {
-                    AppIcon(component = app.component, iconPack = iconPack, modifier = Modifier.size(56.dp))
+                    AppIcon(component = app.component, iconPack = iconPack, iconMask = iconMask, modifier = Modifier.size(iconSize.dp))
                     Text(
                         text = app.label,
                         color = Color.White,

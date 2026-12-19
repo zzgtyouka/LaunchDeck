@@ -76,18 +76,21 @@ class IconPackManager(private val context: Context) {
      *
      * [iconPack] 是当前选中的图标包包名，为空时直接返回 [original]。
      * 图标包不可用、解析失败或资源加载失败时同样返回 [original]，不抛异常。
+     *
+     * [strict] 为 true 时按系统桌面的做法使用图标包：只认完整组件名，图标包没有收录时返回 [original]，
+     * 也不叠加背景和遮罩。
      */
     @Synchronized
-    fun loadIcon(original: Drawable, packageName: String, className: String, iconPack: String?): Drawable {
+    fun loadIcon(original: Drawable, packageName: String, className: String, iconPack: String?, strict: Boolean = false): Drawable {
         if (iconPack.isNullOrEmpty()) return original
         val width = original.intrinsicWidth
         val height = original.intrinsicHeight
         if (width <= 0 || height <= 0) return original
 
-        val key = "$iconPack|$packageName/$className"
+        val key = "$iconPack|$packageName/$className${if (strict) "|严格匹配" else ""}"
         if (!icons.containsKey(key)) {
             icons[key] = try {
-                createIcon(original, packageName, className, width, height, iconPack)
+                createIcon(original, packageName, className, width, height, iconPack, strict)
             } catch (e: Exception) {
                 null
             }
@@ -95,6 +98,7 @@ class IconPackManager(private val context: Context) {
         // 不传入资源对象，避免位图按屏幕密度再次放大。
         return icons[key]?.let { BitmapDrawable(null, it) } ?: original
     }
+
 
     /** 只打开安装包的文件目录，不读入整个安装包。 */
     private fun hasAppFilter(appInfo: ApplicationInfo): Boolean {
@@ -146,7 +150,7 @@ class IconPackManager(private val context: Context) {
 
     /**
      * 生成组件在指定图标包下的图标；不需要处理时返回 null。
-     * 有专属图标时直接使用专属图标；否则先按比例缩小原图标并居中，叠加背景与上层图，最后按遮罩裁剪。
+     * 有专属图标时直接使用专属图标；没有时先按比例缩小原图标并居中，叠加背景与上层图，最后按遮罩裁剪。
      */
     private fun createIcon(
         original: Drawable,
@@ -155,10 +159,12 @@ class IconPackManager(private val context: Context) {
         width: Int,
         height: Int,
         iconPack: String,
+        strict: Boolean = false,
     ): Bitmap? {
         val filter = loadFilter(iconPack) ?: return null
         val plain = filter.iconBacks.isEmpty() && filter.iconMask == null && filter.iconUpon == null && filter.scale == 1f
-        val dedicated = filter.drawableFor(packageName, className)
+        val dedicated = filter.drawableFor(packageName, className, strict)
+        if (dedicated == null && strict) return null
         if (dedicated == null && plain) return null
 
         val resources = packageManager.getResourcesForApplication(iconPack)

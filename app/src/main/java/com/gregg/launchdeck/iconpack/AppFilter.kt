@@ -4,11 +4,14 @@ package com.gregg.launchdeck.iconpack
  * appfilter.xml 的解析结果。
  *
  * [drawables] 的键是“包名/启动页面完整类名”，值是图标包内 drawable 资源的名字。
+ * [packageDrawables] 的键是包名，值是图标包里这个应用的第一个条目对应的资源名，
+ * 供系统桌面那种“组件对不上时按应用回退”的匹配方式使用。
  * [parseFailed] 为 true 表示整个文件不是合法 XML，此时其余字段均为空；
  * 单个坏条目只会被跳过，不影响其他条目，也不会置位该标记。
  */
 data class AppFilter(
     val drawables: Map<String, String> = emptyMap(),
+    val packageDrawables: Map<String, String> = emptyMap(),
     val iconBacks: List<String> = emptyList(),
     val iconMask: String? = null,
     val iconUpon: String? = null,
@@ -22,10 +25,15 @@ data class AppFilter(
         val FAILED = AppFilter(parseFailed = true)
     }
 
-    /** 查找组件对应的专属图标资源名；没有匹配时返回 null。 */
-    fun drawableFor(packageName: String, className: String): String? {
+    /**
+     * 查找组件对应的专属图标资源名；没有匹配时返回 null。
+     * [strict] 为 true 时按系统桌面使用图标包的做法匹配：先按完整组件名找，
+     * 对不上时改用图标包里这个应用的第一个条目。
+     */
+    fun drawableFor(packageName: String, className: String, strict: Boolean = false): String? {
         val fullClass = if (className.startsWith('.')) packageName + className else className
         drawables["$packageName/$fullClass"]?.let { return it }
+        if (strict) return packageDrawables[packageName]
 
         // 应用升级后启动页面类名常会变化，图标包里的条目还是旧类名。
         // 回退规则一：同包里类名（不含包路径）相同的条目只有一个图标时使用它。
