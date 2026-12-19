@@ -31,6 +31,10 @@
 - 点空侧窗中央的加号：把主窗口的应用移到该侧窗，主窗口回到桌面。
 - 关闭按钮：结束该位置的应用；主窗口变空后显示桌面。
 
+## 获取安装包
+
+到 [Releases](https://github.com/zzgtyouka/LaunchDeck/releases) 下载最新的 APK 直接安装。安装包使用调试签名，没有上架应用商店；试用反馈请在 [Issues](https://github.com/zzgtyouka/LaunchDeck/issues) 中选择“试用反馈”填写。
+
 ## 使用前提
 
 1. 安装并运行 Shizuku，给 LaunchDeck 授权（手机重启后需要重新启动 Shizuku）。

@@ -1,0 +1,75 @@
+name: 试用反馈
+description: 使用 LaunchDeck 后的感受、遇到的问题和建议
+title: "[试用反馈] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢试用 LaunchDeck。请按下面的内容填写，带 * 的是必填项。
+  - type: input
+    id: device
+    attributes:
+      label: 手机型号和系统版本 *
+      description: 例：realme RMX6699，Android 17
+    validations:
+      required: true
+  - type: dropdown
+    id: shizuku
+    attributes:
+      label: Shizuku 的启动方式
+      options:
+        - 无线调试
+        - Root
+        - 其他（请在下方说明）
+    validations:
+      required: true
+  - type: dropdown
+    id: setup
+    attributes:
+      label: 安装和首次启动的引导是否顺利完成
+      options:
+        - 顺利完成
+        - 遇到问题
+    validations:
+      required: true
+  - type: checkboxes
+    id: features
+    attributes:
+      label: 使用中出现过问题的功能（都没有问题则只选最后一项）
+      options:
+        - label: 主窗口打开应用
+        - label: 侧窗显示和触控
+        - label: 侧窗与主窗口互换
+        - label: 手势返回
+        - label: 图标与系统桌面保持一致
+        - label: 图标大小、图标形状设置
+        - label: 顶部最近任务栏
+        - label: 都没有问题
+  - type: textarea
+    id: problem
+    attributes:
+      label: 问题描述
+      description: 请说明是哪个应用、做了什么操作之后出现的，并尽量附上截图或录屏。
+    validations:
+      required: true
+  - type: textarea
+    id: usage
+    attributes:
+      label: 您最常在什么场景下同时使用几个应用？
+  - type: textarea
+    id: wish
+    attributes:
+      label: 您最希望改进或增加的是什么？
+  - type: dropdown
+    id: follow
+    attributes:
+      label: 是否愿意继续试用后续版本
+      options:
+        - 愿意
+        - 不愿意
+    validations:
+      required: true
+  - type: input
+    id: contact
+    attributes:
+      label: 联系方式（选填）
