@@ -31,7 +31,7 @@ LaunchDeck 是我做的一个启动器，解决的是“边看边聊、边查边
 
 它不需要 Root，也不访问网络，只申请了“查询设备上的应用”这一项权限。
 
-目前只在 realme RMX6699（Android 17）上做过完整验证，这是第一个公开的试用版本。已知限制：侧窗里不能输入文字，也不支持支付等受保护页面；Shizuku 重启后侧窗里的应用需要重新打开。
+目前只在 realme RMX6699（Android 17）上做过完整验证，这是第一个正式版本。已知限制：侧窗里不能输入文字，也不支持支付等受保护页面；Shizuku 重启后侧窗里的应用需要重新打开。
 
 下载地址和使用说明见：https://github.com/zzgtyouka/LaunchDeck/releases
 问题和建议请在这里反馈：https://github.com/zzgtyouka/LaunchDeck/issues
