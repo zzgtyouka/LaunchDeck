@@ -11,6 +11,8 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,6 +31,7 @@ import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -48,6 +51,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.unit.Constraints
@@ -278,14 +282,15 @@ private fun SideWindow(state: WindowState, index: Int, modifier: Modifier) {
                     },
             ) {
                 // 画面接收端始终存在，这样虚拟屏幕在打开应用之前就已经准备好。
-                // 它的实际尺寸是这块区域的两倍，再整体缩小显示：系统不会替我们把画面缩小，
-                // 必须这样做才能既完整又清晰。
-                if (areaWidth > 0 && areaHeight > 0) {
+                // 这台手机上，虚拟屏幕的画面按接收端的像素尺寸原样显示，不会自动缩小到显示区域，
+                // 所以接收端必须与虚拟屏幕的分辨率一样大，再整体缩小显示在侧窗里。
+                val spec = LauncherWindows.displaySpec
+                if (areaWidth > 0 && areaHeight > 0 && spec != null) {
                     SideSurface(
-                        index, areaWidth, areaHeight,
+                        index, areaWidth, areaHeight, spec.width, spec.height,
                         Modifier.graphicsLayer {
-                            scaleX = 1f / LauncherWindows.DISPLAY_SCALE
-                            scaleY = 1f / LauncherWindows.DISPLAY_SCALE
+                            scaleX = areaWidth.toFloat() / spec.width
+                            scaleY = areaHeight.toFloat() / spec.height
                             transformOrigin = TransformOrigin(0f, 0f)
                         },
                     )
@@ -329,11 +334,18 @@ private fun SideWindow(state: WindowState, index: Int, modifier: Modifier) {
  * 它随窗口一起合成，位置跟着布局走；本身不设置背景，也不固定尺寸，由虚拟屏幕直接向它输出画面。
  */
 @Composable
-private fun SideSurface(index: Int, areaWidth: Int, areaHeight: Int, modifier: Modifier) {
-    // 布局尺寸取显示区域的两倍，虚拟屏幕的画面会整体铺满这个尺寸。
+private fun SideSurface(
+    index: Int,
+    areaWidth: Int,
+    areaHeight: Int,
+    surfaceWidth: Int,
+    surfaceHeight: Int,
+    modifier: Modifier,
+) {
+    // 布局尺寸就是虚拟屏幕的分辨率，画面整体铺满这个尺寸。
     // 组件本身仍然占满显示区域，把它固定在左上角，由外层的缩放把它缩回显示区域的大小。
-    val scaledWidth = areaWidth * LauncherWindows.DISPLAY_SCALE
-    val scaledHeight = areaHeight * LauncherWindows.DISPLAY_SCALE
+    val scaledWidth = surfaceWidth
+    val scaledHeight = surfaceHeight
     AndroidView(
         modifier = modifier.layout { measurable, constraints ->
             val placeable = measurable.measure(Constraints.fixed(scaledWidth, scaledHeight))
@@ -373,7 +385,7 @@ private fun SideSurface(index: Int, areaWidth: Int, areaHeight: Int, modifier: M
                 // 画面区域的触摸转发给侧窗里的应用，让应用可以直接操作。
                 setOnTouchListener { view, event ->
                     if (event.actionMasked in TOUCH_ACTIONS) {
-                        LauncherWindows.injectTouch(index, event.actionMasked, event.x, event.y, view.width, view.height)
+                        LauncherWindows.injectTouch(index, event.actionMasked, event.x, event.y, areaWidth, areaHeight)
                     }
                     true
                 }
@@ -470,34 +482,141 @@ private fun MainArea(
     }
 }
 
-/** 桌面：四列应用图标，背景透出系统壁纸。 */
+/** 桌面：四列应用图标，背景透出系统壁纸；右边缘是字母索引条。 */
 @Composable
 private fun Desktop(apps: List<AppEntry>, iconPack: String, openApp: (AppEntry) -> Unit, modifier: Modifier) {
-    LazyVerticalGrid(
-        columns = GridCells.Fixed(4),
-        modifier = modifier,
-        contentPadding = PaddingValues(12.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        items(apps, key = { it.component.flattenToString() }) { app ->
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
+    val gridState = rememberLazyGridState()
+    // 字母条只列出当前应用列表中实际出现的首字母，顺序与列表一致。
+    val sections = remember(apps) { AlphabetIndex.starts(apps.map { it.section }) }
+    var activeLetter by remember { mutableStateOf<String?>(null) }
+    // 要定位到的应用索引。手指离开字母条时只清除字母提示，不清除它，
+    // 这样最后一次定位（尤其是快速点一下字母时）不会因为提示消失而被打断。
+    var targetIndex by remember { mutableIntStateOf(-1) }
+    // 定位请求的序号：每次新的按压都加一。连续两次点同一个字母时索引没有变化，
+    // 但两次之间可能已经手动滚动到别处，所以仍然要重新定位。
+    var targetTick by remember { mutableIntStateOf(0) }
+    // 目标变化时立即把对应字母的第一个应用滚到顶部；不用动画，保证跟手。
+    LaunchedEffect(targetIndex, targetTick) {
+        if (targetIndex >= 0) gridState.scrollToItem(targetIndex)
+    }
+    Box(modifier) {
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(4),
+            state = gridState,
+            modifier = Modifier.fillMaxSize(),
+            // 右侧留出字母条的宽度，避免字母条遮住应用图标。
+            contentPadding = PaddingValues(start = 12.dp, end = 36.dp, top = 12.dp, bottom = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            items(apps, key = { it.component.flattenToString() }) { app ->
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { openApp(app) }
+                        .padding(6.dp),
+                ) {
+                    AppIcon(component = app.component, iconPack = iconPack, modifier = Modifier.size(56.dp))
+                    Text(
+                        text = app.label,
+                        color = Color.White,
+                        style = MaterialTheme.typography.bodySmall,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+            }
+        }
+        if (sections.isNotEmpty()) {
+            AlphabetBar(
+                sections = sections,
+                active = activeLetter,
+                onLetter = { letter ->
+                    // 提示字母为空说明这是一次新的按压，即使目标索引没变也要重新定位。
+                    val newPress = letter != null && activeLetter == null
+                    activeLetter = letter
+                    if (letter != null) {
+                        sections.firstOrNull { it.first == letter }?.second?.let { index ->
+                            if (newPress || index != targetIndex) {
+                                targetIndex = index
+                                targetTick++
+                            }
+                        }
+                    }
+                },
                 modifier = Modifier
-                    .clip(RoundedCornerShape(12.dp))
-                    .clickable { openApp(app) }
-                    .padding(6.dp),
-            ) {
-                AppIcon(component = app.component, iconPack = iconPack, modifier = Modifier.size(56.dp))
+                    .align(Alignment.CenterEnd)
+                    .padding(vertical = 12.dp)
+                    .width(26.dp)
+                    .fillMaxHeight(),
+            )
+            // 当前字母的提示气泡，手指离开后消失。
+            activeLetter?.let { letter ->
                 Text(
-                    text = app.label,
+                    text = letter,
                     color = Color.White,
-                    style = MaterialTheme.typography.bodySmall,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.headlineMedium,
                     textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .padding(end = 36.dp)
+                        .size(56.dp)
+                        .background(Color(0xCC3C3C48), RoundedCornerShape(14.dp))
+                        .wrapContentHeight(Alignment.CenterVertically),
                 )
             }
+        }
+    }
+}
+
+/** 字母索引条：按下或上下滑动时定位桌面，当前字母高亮显示。 */
+@Composable
+private fun AlphabetBar(
+    sections: List<Pair<String, Int>>,
+    active: String?,
+    onLetter: (String?) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var heightPx by remember { mutableIntStateOf(0) }
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(13.dp))
+            .background(Color(0x66000000))
+            .onSizeChanged { heightPx = it.height }
+            .pointerInput(sections) {
+                awaitEachGesture {
+                    try {
+                        // 按下时立即定位，之后随手指上下移动连续定位。
+                        val down = awaitFirstDown()
+                        down.consume()
+                        onLetter(AlphabetIndex.letterAt(sections, heightPx, down.position.y))
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull() ?: continue
+                            if (!change.pressed) break
+                            onLetter(AlphabetIndex.letterAt(sections, heightPx, change.position.y))
+                            change.consume()
+                        }
+                    } finally {
+                        onLetter(null)
+                    }
+                }
+            },
+        verticalArrangement = Arrangement.Center,
+    ) {
+        sections.forEach { (letter, _) ->
+            Text(
+                text = letter,
+                color = if (letter == active) Color.White else Color(0xB3FFFFFF),
+                style = if (letter == active) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelSmall,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .wrapContentHeight(Alignment.CenterVertically),
+            )
         }
     }
 }

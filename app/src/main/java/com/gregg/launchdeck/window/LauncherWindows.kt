@@ -32,12 +32,6 @@ object LauncherWindows {
     private const val TAG = "LaunchDeckWindows"
     private const val MAIN_DISPLAY = 0
 
-    /**
-     * 侧窗画面接收端相对显示区域的放大倍数。
-     * 画面接收端按这个比例放大后再在界面上缩小，保证画面完整并且清晰。
-     * 虚拟屏幕的分辨率不由此决定，见 [mainDisplay]。
-     */
-    const val DISPLAY_SCALE = 2
     private const val SIDE_COUNT = SlotPosition.SIDE_COUNT
     private val executor = Executors.newSingleThreadExecutor()
     /** 触摸转发专用的单线程：事件按先后顺序逐个注入，并且不与窗口操作共用队列。 */
@@ -52,6 +46,9 @@ object LauncherWindows {
     /** 侧窗虚拟屏幕沿用的主屏幕参数（像素尺寸和显示密度），由界面在启动时提供。 */
     @Volatile
     private var mainDisplay: VirtualDisplaySpec? = null
+    /** 侧窗虚拟屏幕的参数，界面按它确定画面接收端的尺寸。 */
+    val displaySpec: VirtualDisplaySpec?
+        get() = mainDisplay
     /** 主窗口里应用的显示范围，由界面在布局完成后设置。 */
     @Volatile
     private var mainBounds: IntArray = IntArray(4)
@@ -108,16 +105,15 @@ object LauncherWindows {
         sideSurfaces[index] = null
     }
     /** 把侧窗上收到的触摸按比例换算后转发到对应的虚拟屏幕。 */
-    fun injectTouch(index: Int, action: Int, x: Float, y: Float, viewWidth: Int, viewHeight: Int) {
+    fun injectTouch(index: Int, action: Int, x: Float, y: Float, areaWidth: Int, areaHeight: Int) {
         val display = sideDisplays[index]
         val main = mainDisplay
-        if (display < 0 || main == null || viewWidth <= 0 || viewHeight <= 0) return
+        if (display < 0 || main == null || areaWidth <= 0 || areaHeight <= 0) return
         // 触摸侧窗会让启动器重新获得焦点，主窗口里的应用会被系统暂时盖住，这里顺手把它带回前台。
         if (action == MotionEvent.ACTION_DOWN) bringMainToFront()
-        // 界面上的触摸坐标以显示区域为基准；虚拟屏幕的画面在显示区域里整体缩放显示，按同样的比例换算。
-        // 画面接收端的尺寸是显示区域的 [DISPLAY_SCALE] 倍。
-        val scaledX = x * main.width * DISPLAY_SCALE / viewWidth
-        val scaledY = y * main.height * DISPLAY_SCALE / viewHeight
+        // 界面上的触摸坐标以侧窗的显示区域为基准；虚拟屏幕的整幅画面缩放显示在这块区域里，按同样的比例换算。
+        val scaledX = x * main.width / areaWidth
+        val scaledY = y * main.height / areaHeight
         // 注入是一次跨进程调用，要等对方返回；滑动时每帧有多个移动事件，
         // 放在界面线程上会占掉绘制时间，所以改在专用的单线程上执行。
         // 这个线程只做触摸注入：事件仍然按到达的先后顺序逐个注入，也不会被耗时的窗口操作排队拖住。
