@@ -112,6 +112,9 @@ object AppIcons {
         val version = systemIconVersion.intValue
         val key = "${component.flattenToString()}|$iconPack|${iconMask?.key}|$version"
         return produceState<Drawable?>(initialValue = finalIcons.get(key), component, iconPack, iconMask, version) {
+            // 键变化（如任务栏排序变化换了组件）时 produceState 会保留旧图标，
+            // 必须先按新键重取缓存，否则图标永远停留在上一个组件。
+            value = finalIcons.get(key)
             if (value != null) return@produceState
             value = withContext(Dispatchers.IO) {
                 runCatching {
