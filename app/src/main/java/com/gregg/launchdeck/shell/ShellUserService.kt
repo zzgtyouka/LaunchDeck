@@ -118,6 +118,8 @@ class ShellUserService : IShellService.Stub() {
                 call(transaction, "setWindowingMode", token, WINDOWING_MODE_FREEFORM)
                 applyTransaction(transaction)
                 resizeTaskOnThread(taskId, left, top, right, bottom)
+                // 位置摆好后再解除隐藏，避免最小化前的旧画面在屏幕上一闪而过。
+                setHidden(token, false)
                 Log.i(TAG, "任务 $taskId 已移到主屏幕并设为自由窗口 ($left,$top)-($right,$bottom)")
             } else {
                 if (currentDisplayOf(taskId) != displayId) moveRootTask(taskId, displayId)
@@ -136,6 +138,7 @@ class ShellUserService : IShellService.Stub() {
                 // 页面不会因换屏而重建的应用，内容可能还停在原来的位置：连续调整两次范围并带到前台，促使它按新窗口重新排布。
                 resizeTaskOnThread(taskId, bounds.left, bounds.top, bounds.right, bounds.bottom - 1)
                 resizeTaskOnThread(taskId, bounds.left, bounds.top, bounds.right, bounds.bottom)
+                setHidden(token, false)
                 moveTaskToFront(taskId)
                 Log.i(TAG, "任务 $taskId 已移到虚拟屏幕 $displayId，范围 $bounds")
             }
@@ -156,15 +159,12 @@ class ShellUserService : IShellService.Stub() {
     override fun moveTaskToBack(taskId: Int) {
         onThread {
             runCatching {
-                // 本平台没有 moveTaskToBack 接口。把自由窗口整体移到屏幕右缘之外即可隐藏它，
-                // 任务仍在最近任务里存活、窗口模式不变，页面状态因此保留；重新打开时再移回屏幕内。
-                val display = obtainContext().getSystemService(DisplayManager::class.java).getDisplay(DEFAULT_DISPLAY)
-                    ?: throw IllegalStateException("找不到主屏幕")
-                val bounds = Rect()
-                display.getRectSize(bounds)
-                val width = bounds.width()
-                resizeTaskOnThread(taskId, width, bounds.top, width * 2, bounds.bottom)
-                Log.i(TAG, "已把任务 $taskId 移到屏幕外（保留页面状态）")
+                // 本平台没有 moveTaskToBack 接口。不能靠把窗口移到屏幕外来隐藏：
+                // 系统会把自由窗口夹回屏内至少 48dp，残留的一条边会盖住侧窗。
+                // 用窗口容器事务直接隐藏任务，任务与页面状态保留，重新打开时再显示。
+                val token = tokenOf(taskId) ?: throw IllegalStateException("找不到任务 $taskId 的窗口令牌")
+                setHidden(token, true)
+                Log.i(TAG, "已隐藏任务 $taskId（保留页面状态）")
             }.onFailure {
                 Log.w(TAG, "把任务 $taskId 移到后台失败", it)
             }
@@ -326,7 +326,12 @@ class ShellUserService : IShellService.Stub() {
                 // 基本类型参数不能用实例判断，按“整数对整数”的方式比较。
                 .firstOrNull { method ->
                     method.parameterTypes.zip(arguments).all { (type, value) ->
-                        if (type.isPrimitive) type == Int::class.javaPrimitiveType && value is Int else type.isInstance(value)
+                        if (type.isPrimitive) {
+                            type == Int::class.javaPrimitiveType && value is Int ||
+                                type == Boolean::class.javaPrimitiveType && value is Boolean
+                        } else {
+                            type.isInstance(value)
+                        }
                     }
                 }
                 ?: throw IllegalStateException("找不到方法 $name，可用：" + target.javaClass.methods.map { it.name }.toSortedSet().joinToString(","))
@@ -335,6 +340,11 @@ class ShellUserService : IShellService.Stub() {
     }
     private fun applyTransaction(transaction: Any) {
         call(windowOrganizer, "applyTransaction", transaction)
+    }
+    private fun setHidden(token: Any, hidden: Boolean) {
+        val transaction = newTransaction()
+        call(transaction, "setHidden", token, hidden)
+        applyTransaction(transaction)
     }
     /** 任务管理服务的代理对象：系统单例，只取一次。 */
     private val taskManager: Any by lazy {
