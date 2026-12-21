@@ -3,6 +3,8 @@
 
     <!-- 启动器需要列出全部应用及其图标包。 -->
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+    <!-- 任务栏菜单用悬浮窗显示，才能盖过主窗里的应用；权限由 shell 服务授予。 -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
     <application
         android:icon="@mipmap/ic_launcher"

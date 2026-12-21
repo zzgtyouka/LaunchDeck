@@ -29,7 +29,7 @@ object ShellConnection {
         .daemon(false)
         .processNameSuffix("shell")
         .debuggable(BuildConfig.DEBUG)
-        .version(2)
+        .version(3)
 
     /** 启动器进程的存活标志，交给后台服务登记；本进程退出时后台服务随之退出。 */
     private val clientToken = Binder()

@@ -268,6 +268,17 @@ class ShellUserService : IShellService.Stub() {
             Log.i(TAG, "已写入全局设置 $name=$value")
         }
     }
+    override fun grantOverlayPermission(packageName: String) {
+        onThread {
+            val process = ProcessBuilder("cmd", "appops", "set", packageName, "SYSTEM_ALERT_WINDOW", "allow")
+                .redirectErrorStream(true).start()
+            val output = process.inputStream.bufferedReader().readText()
+            check(process.waitFor(5, TimeUnit.SECONDS) && process.exitValue() == 0) {
+                "授予悬浮窗权限失败：$output"
+            }
+            Log.i(TAG, "已授予 $packageName 悬浮窗权限")
+        }
+    }
     /** 启动器进程的存活标志。 */
     private var client: IBinder? = null
 

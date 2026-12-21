@@ -52,6 +52,9 @@ interface IShellService {
     /** 写入系统全局设置。 */
     void putGlobalSetting(String name, int value);
 
+    /** 授予指定应用悬浮窗权限：任务栏菜单要用悬浮窗显示才能盖过主窗里的应用。 */
+    void grantOverlayPermission(String packageName);
+
     /** 登记启动器进程的存活标志：启动器进程退出时，本服务随之退出并释放它创建的全部虚拟屏幕。 */
     void watchClient(IBinder client);
 

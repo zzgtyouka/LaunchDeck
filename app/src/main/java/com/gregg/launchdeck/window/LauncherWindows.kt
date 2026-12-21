@@ -60,10 +60,12 @@ object LauncherWindows {
     @Volatile
     private var mainBounds: IntArray = IntArray(4)
     private var started = false
+    private var appPackage = ""
     /** 启动后开始连接系统服务，并在断开或恢复时更新状态。 */
     fun start(context: Context) {
         if (started) return
         started = true
+        appPackage = context.packageName
         mainDisplay = mainDisplayOf(context)
         ShellConnection.start()
         ShellConnection.addStateListener { ready ->
@@ -513,6 +515,9 @@ object LauncherWindows {
     private fun onShellConnected() {
         runCatching {
             val shell = obtainShell() ?: return
+            // 任务栏菜单要用悬浮窗显示才能盖过主窗里的应用，连接成功后授予悬浮窗权限。
+            runCatching { shell.grantOverlayPermission(appPackage) }
+                .onFailure { Log.w(TAG, "授予悬浮窗权限失败", it) }
             if (recreateOnConnect) {
                 recreateOnConnect = false
                 for (index in 0 until SIDE_COUNT) {

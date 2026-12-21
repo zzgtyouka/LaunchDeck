@@ -2,14 +2,19 @@ package com.gregg.launchdeck.ui
 
 import android.content.Intent
 import android.content.pm.LauncherApps
+import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.net.Uri
 import android.os.Process
 import android.provider.Settings
+import android.view.Gravity
 import android.view.MotionEvent
 import android.graphics.SurfaceTexture
 import android.view.TextureView
 import android.view.View
+import android.view.ViewGroup
+import android.view.WindowManager
+import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -18,11 +23,13 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -49,6 +56,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -59,6 +67,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -75,8 +84,10 @@ import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
@@ -84,6 +95,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.lifecycle.findViewTreeLifecycleOwner
+import androidx.lifecycle.findViewTreeViewModelStoreOwner
+import androidx.lifecycle.setViewTreeLifecycleOwner
+import androidx.lifecycle.setViewTreeViewModelStoreOwner
+import androidx.savedstate.findViewTreeSavedStateRegistryOwner
+import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.gregg.launchdeck.apps.AppCatalog
 import com.gregg.launchdeck.apps.AppEntry
 import com.gregg.launchdeck.iconpack.IconMask
@@ -362,9 +382,11 @@ private fun TaskBar(
     var pinned by remember { mutableStateOf(settings.pinnedApps) }
     var recents by remember { mutableStateOf<List<com.gregg.launchdeck.shell.TaskRecord>>(emptyList()) }
     var menuFor by remember { mutableStateOf<AppEntry?>(null) }
+    var menuAnchor by remember { mutableStateOf(IntOffset.Zero) }
     var showSearch by remember { mutableStateOf(false) }
     var showWorkspaces by remember { mutableStateOf(false) }
     var showMore by remember { mutableStateOf(false) }
+    var moreAnchor by remember { mutableStateOf(IntOffset.Zero) }
 
     // 每次回到桌面、每次窗口内容变化后，都重新读取最近任务。
     val taskIds by remember {
@@ -394,87 +416,83 @@ private fun TaskBar(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 items.forEach { entry ->
-                    Box {
-                        AppIcon(
-                            component = entry.component,
-                            iconPack = iconPack,
-                            iconMask = iconMask,
-                            modifier = Modifier
-                                .padding(horizontal = 4.dp)
-                                .size(40.dp)
-                                // 无障碍描述用应用名，读屏软件和自动化测试都靠它识别图标。
-                                .semantics { contentDescription = entry.packageName }
-                                .combinedClickable(
-                                    onClick = { openApp(entry) },
-                                    onLongClick = { menuFor = entry },
-                                ),
-                        )
-                        DropdownMenu(
-                            expanded = menuFor == entry,
-                            onDismissRequest = { menuFor = null },
-                            containerColor = Color(0xFF2A2A32),
-                        ) {
-                            val componentKey = entry.component.flattenToString()
-                            DropdownMenuItem(
-                                text = { Text(if (componentKey in pinned) "取消固定" else "固定到任务栏", color = Color.White) },
-                                onClick = {
-                                    menuFor = null
-                                    pinned = if (componentKey in pinned) pinned - componentKey else pinned + componentKey
-                                    settings.pinnedApps = pinned
+                    // 图标的位置只在长按时读取，不用状态保存，避免滚动任务栏时逐帧触发重组。
+                    val anchor = remember { IntArray(2) }
+                    AppIcon(
+                        component = entry.component,
+                        iconPack = iconPack,
+                        iconMask = iconMask,
+                        modifier = Modifier
+                            .padding(horizontal = 4.dp)
+                            .size(40.dp)
+                            .onGloballyPositioned {
+                                val bounds = it.boundsInWindow()
+                                anchor[0] = bounds.left.roundToInt()
+                                anchor[1] = bounds.bottom.roundToInt()
+                            }
+                            // 无障碍描述用应用名，读屏软件和自动化测试都靠它识别图标。
+                            .semantics { contentDescription = entry.packageName }
+                            .combinedClickable(
+                                onClick = { openApp(entry) },
+                                onLongClick = {
+                                    menuAnchor = IntOffset(anchor[0], anchor[1])
+                                    menuFor = entry
                                 },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("关闭应用", color = Color.White) },
-                                onClick = {
-                                    menuFor = null
-                                    LauncherWindows.closePackage(entry.packageName)
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("应用信息", color = Color.White) },
-                                onClick = {
-                                    menuFor = null
-                                    openAppInfo(context, entry.packageName)
-                                },
-                            )
-                        }
-                    }
+                            ),
+                    )
                 }
             }
             TaskBarButton("搜") { showSearch = true }
-            Box {
-                Text(
-                    text = "▾",
-                    color = Color.White,
-                    style = MaterialTheme.typography.titleMedium,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier
-                        .width(28.dp)
-                        .height(44.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable { showMore = true }
-                        .wrapContentHeight(Alignment.CenterVertically),
-                )
-                DropdownMenu(
-                    expanded = showMore,
-                    onDismissRequest = { showMore = false },
-                    containerColor = Color(0xFF2A2A32),
-                ) {
-                    DropdownMenuItem(
-                        text = { Text("组合", color = Color.White) },
-                        onClick = {
-                            showMore = false
-                            showWorkspaces = true
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("设置", color = Color.White) },
-                        onClick = {
-                            showMore = false
-                            onOpenSettings()
-                        },
-                    )
-                }
+            val moreButtonAnchor = remember { IntArray(2) }
+            Text(
+                text = "▾",
+                color = Color.White,
+                style = MaterialTheme.typography.titleMedium,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .width(28.dp)
+                    .height(44.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .onGloballyPositioned {
+                        val bounds = it.boundsInWindow()
+                        moreButtonAnchor[0] = bounds.left.roundToInt()
+                        moreButtonAnchor[1] = bounds.bottom.roundToInt()
+                    }
+                    .clickable {
+                        moreAnchor = IntOffset(moreButtonAnchor[0], moreButtonAnchor[1])
+                        showMore = true
+                    }
+                    .wrapContentHeight(Alignment.CenterVertically),
+            )
+        }
+    }
+    menuFor?.let { entry ->
+        TaskBarPopup(menuAnchor, onDismiss = { menuFor = null }) {
+            val componentKey = entry.component.flattenToString()
+            TaskBarMenuItem(if (componentKey in pinned) "取消固定" else "固定到任务栏") {
+                menuFor = null
+                pinned = if (componentKey in pinned) pinned - componentKey else pinned + componentKey
+                settings.pinnedApps = pinned
+            }
+            TaskBarMenuItem("关闭应用") {
+                menuFor = null
+                LauncherWindows.closePackage(entry.packageName)
+            }
+            TaskBarMenuItem("应用信息") {
+                menuFor = null
+                openAppInfo(context, entry.packageName)
+            }
+        }
+    }
+    if (showMore) {
+        TaskBarPopup(moreAnchor, onDismiss = { showMore = false }) {
+            TaskBarMenuItem("组合") {
+                showMore = false
+                showWorkspaces = true
+            }
+            TaskBarMenuItem("设置") {
+                showMore = false
+                onOpenSettings()
             }
         }
     }
@@ -484,6 +502,111 @@ private fun TaskBar(
     if (showWorkspaces) {
         WorkspaceDialog(apps, settings) { showWorkspaces = false }
     }
+}
+
+/** 任务栏菜单的宽度。 */
+private val MenuWidth = 180.dp
+/** 菜单四周留给阴影的边距。 */
+private val MenuMargin = 6.dp
+
+/**
+ * 任务栏弹出菜单，显示在锚点（图标左下角）下方。
+ * 主窗应用是盖在桌面窗口之上的独立任务，桌面的子窗口（普通下拉菜单）会被它挡住，
+ * 所以菜单用系统悬浮窗显示，层级高于应用窗口；悬浮窗权限由 shell 服务授予。
+ * 权限未就绪（Shizuku 未连接）时退回普通对话框：此时应用全屏打开，不存在遮挡。
+ */
+@Composable
+private fun TaskBarPopup(anchor: IntOffset, onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    val context = LocalContext.current
+    if (!Settings.canDrawOverlays(context)) {
+        Dialog(
+            onDismissRequest = onDismiss,
+            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+        ) {
+            (LocalView.current.parent as DialogWindowProvider).window.setDimAmount(0f)
+            Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { onDismiss() } }) {
+                MenuSurface(Modifier.offset { anchor }.width(MenuWidth + MenuMargin * 2), content)
+            }
+        }
+        return
+    }
+    val view = LocalView.current
+    val density = LocalDensity.current
+    val currentContent by rememberUpdatedState(content)
+    val currentDismiss by rememberUpdatedState(onDismiss)
+    DisposableEffect(anchor) {
+        val composeView = ComposeView(context).apply {
+            setContent {
+                MaterialTheme(colorScheme = darkColorScheme()) {
+                    MenuSurface(Modifier, currentContent)
+                }
+            }
+        }
+        // 点击菜单以外的区域时系统发来 ACTION_OUTSIDE，据此收起菜单。
+        // 长按弹出菜单的那次手势，抬起时也会产生 ACTION_OUTSIDE：
+        // 按下时间早于菜单显示时间的外部事件一律忽略，否则菜单刚弹出就被收起。
+        val shownAt = android.os.SystemClock.uptimeMillis()
+        val container = object : FrameLayout(context) {
+            override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+                if (event.actionMasked == MotionEvent.ACTION_OUTSIDE) {
+                    if (event.downTime >= shownAt) currentDismiss()
+                    return true
+                }
+                return super.dispatchTouchEvent(event)
+            }
+        }
+        // 悬浮窗是独立的视图树，Compose 需要的生命周期等所有者必须挂在它的根视图上。
+        container.setViewTreeLifecycleOwner(view.findViewTreeLifecycleOwner())
+        container.setViewTreeViewModelStoreOwner(view.findViewTreeViewModelStoreOwner())
+        container.setViewTreeSavedStateRegistryOwner(view.findViewTreeSavedStateRegistryOwner())
+        val margin = with(density) { MenuMargin.roundToPx() }
+        val width = with(density) { MenuWidth.roundToPx() } + margin * 2
+        container.addView(composeView, FrameLayout.LayoutParams(width, ViewGroup.LayoutParams.WRAP_CONTENT))
+        val params = WindowManager.LayoutParams(
+            width, ViewGroup.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = (anchor.x - margin).coerceIn(0, maxOf(0, view.rootView.width - width))
+            y = anchor.y - margin
+        }
+        val manager = context.getSystemService(WindowManager::class.java)
+        manager.addView(container, params)
+        onDispose { manager.removeView(container) }
+    }
+}
+
+/** 菜单的外观：深色圆角卡片。空白处也吞掉点击，避免误触收起。 */
+@Composable
+private fun MenuSurface(modifier: Modifier, content: @Composable ColumnScope.() -> Unit) {
+    Surface(
+        color = Color(0xFF2A2A32),
+        shape = RoundedCornerShape(8.dp),
+        shadowElevation = MenuMargin,
+        modifier = modifier
+            .padding(MenuMargin)
+            .fillMaxWidth()
+            .clickable(interactionSource = null, indication = null, onClick = {}),
+    ) {
+        Column(Modifier.padding(vertical = 8.dp), content = content)
+    }
+}
+
+@Composable
+private fun TaskBarMenuItem(text: String, onClick: () -> Unit) {
+    Text(
+        text = text,
+        color = Color.White,
+        style = MaterialTheme.typography.bodyMedium,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+    )
 }
 
 /** 任务栏右侧的文字按钮。 */
