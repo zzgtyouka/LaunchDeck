@@ -409,6 +409,8 @@ class ShellUserService : IShellService.Stub() {
         val topActivity = type.getField("topActivity")
         val displayId = type.getField("displayId")
         val numActivities = type.getField("numActivities")
+        val realActivity = runCatching { type.getField("realActivity") }.getOrNull()
+        val baseIntent = runCatching { type.getField("baseIntent") }.getOrNull()
     }
     private var taskFields: Pair<Class<*>, TaskFields>? = null
     /** 从系统的任务信息中取出需要的字段。 */
@@ -424,9 +426,17 @@ class ShellUserService : IShellService.Stub() {
         // 没有页面的空任务（应用已退出但任务记录还在）不返回：否则最近任务里会出现重复图标，重开也无状态可保留。
         val count = runCatching { fields.numActivities.get(info) }.getOrNull() as? Int ?: 1
         if (count <= 0) return null
+        // 任务归属以根页面为准：任务里可能叠着其他应用的页面（如从酷安打开哔哩哔哩），
+        // 按顶层页面认任务会把图标和重开目标错认成别的应用。
+        val root = runCatching { fields.realActivity?.get(info) as? ComponentName }.getOrNull()
+            ?: runCatching { (fields.baseIntent?.get(info) as? Intent)?.component }.getOrNull()
+            ?: top
+        if (root.packageName != top.packageName) {
+            Log.i(TAG, "任务 $taskId 根页面 $root 与顶层页面 $top 归属不同，按根页面识别")
+        }
         return TaskRecord().apply {
             this.taskId = taskId
-            this.packageName = top.packageName
+            this.packageName = root.packageName
             this.displayId = runCatching { fields.displayId.get(info) }.getOrNull() as? Int ?: 0
             this.topActivity = top.flattenToString()
         }
