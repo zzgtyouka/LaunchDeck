@@ -25,6 +25,7 @@ import androidx.compose.runtime.setValue
 import com.gregg.launchdeck.iconpack.IconMask
 import com.gregg.launchdeck.settings.AppSettings
 import com.gregg.launchdeck.window.LauncherWindows
+import com.gregg.launchdeck.window.SlotPosition
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -42,6 +43,8 @@ class LauncherActivity : ComponentActivity() {
     private var prerequisites by mutableStateOf(Prerequisites())
     private var showOnboarding by mutableStateOf(false)
     private var confirmFreeform by mutableStateOf(false)
+    /** 本次回到前台是否由 HOME（底部手势条上滑 / HOME 键）触发。 */
+    private var returnedByHome = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -100,15 +103,29 @@ class LauncherActivity : ComponentActivity() {
         window.decorView.post { window.decorView.requestHighFrameRate() }
     }
 
-    override fun onResume() {
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        // 底部手势条上滑（或 HOME 键）会送达 HOME意图：与返回键一致，
+        // 把主窗口应用最小化（保留页面状态）回到桌面，而不是把它带回前台盖住桌面。
+        if (intent.hasCategory(Intent.CATEGORY_HOME)) {
+            returnedByHome = true
+            LauncherWindows.close(SlotPosition.Main)
+        }
+    }
 
+    override fun onResume() {
         super.onResume()
         // 从设置页或系统页面回来后，按最新状态刷新。
         readSettings()
         refreshKey++
         LauncherWindows.refresh()
-        // 作为默认桌面按 HOME 回来时，系统会把主窗口里的应用盖住，这里把它带回前台继续显示。
-        LauncherWindows.bringMainToFront()
+        if (returnedByHome) {
+            // HOME 回来时主窗口应用已在 onNewIntent 里最小化，不能再把它带回前台。
+            returnedByHome = false
+        } else {
+            // 从设置页等页面回来时，系统会把主窗口里的应用盖住，这里把它带回前台继续显示。
+            LauncherWindows.bringMainToFront()
+        }
     }
 
     /** 逐项检查使用窗口功能的三个前提。 */
