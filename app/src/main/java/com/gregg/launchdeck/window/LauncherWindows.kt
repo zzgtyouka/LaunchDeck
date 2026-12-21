@@ -30,6 +30,8 @@ data class WindowState(
     val shellReady: Boolean = false,
     /** 最近一次操作失败时要给用户看的提示。 */
     val notice: String? = null,
+    /** 最近任务列表的修订号，关闭应用后递增，通知任务栏重新读取。 */
+    val recentsRevision: Int = 0,
 )
 /**
  * 窗口管理：记录每个位置上运行的应用，按规则处理打开、分配、互换和关闭。
@@ -280,6 +282,8 @@ object LauncherWindows {
                 publish()
                 shell?.getTasks(50)?.filter { it.packageName == packageName }?.forEach { shell.removeTask(it.taskId) }
             }.onFailure { notice("关闭应用失败", it) }
+            // 被关应用可能不占任何窗口槽位，槽位状态不变，靠修订号通知任务栏重读最近任务。
+            _state.value = _state.value.copy(recentsRevision = _state.value.recentsRevision + 1)
             publish()
         }
     }
@@ -545,6 +549,7 @@ object LauncherWindows {
             sides = (0 until SIDE_COUNT).map { slots.occupantAt(SlotPosition.Side(it)) },
             shellReady = ShellConnection.isAvailable,
             notice = _state.value.notice,
+            recentsRevision = _state.value.recentsRevision,
         )
         when {
             newMain == null -> { mainWatch?.cancel(); mainWatch = null }

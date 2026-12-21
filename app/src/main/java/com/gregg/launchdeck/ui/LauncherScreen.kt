@@ -392,7 +392,10 @@ private fun TaskBar(
     val taskIds by remember {
         LauncherWindows.state.map { s -> listOf(s.main?.taskId) + s.sides.map { it?.taskId } }
     }.collectAsState(initial = LauncherWindows.state.value.let { s -> listOf(s.main?.taskId) + s.sides.map { it?.taskId } })
-    LaunchedEffect(refreshKey, taskIds) { LauncherWindows.recentTasks { recents = it } }
+    val recentsRevision by remember {
+        LauncherWindows.state.map { it.recentsRevision }
+    }.collectAsState(initial = LauncherWindows.state.value.recentsRevision)
+    LaunchedEffect(refreshKey, taskIds, recentsRevision) { LauncherWindows.recentTasks { recents = it } }
 
     val pinnedEntries = pinned.mapNotNull { byComponent[it] }
     val pinnedPackages = pinnedEntries.map { it.packageName }.toSet()
@@ -476,6 +479,8 @@ private fun TaskBar(
             }
             TaskBarMenuItem("关闭应用") {
                 menuFor = null
+                // 先把图标从列表里拿掉，不等后台移除任务完成，点击后立刻消失。
+                recents = recents.filter { it.packageName != entry.packageName }
                 LauncherWindows.closePackage(entry.packageName)
             }
             TaskBarMenuItem("应用信息") {
