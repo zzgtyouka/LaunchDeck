@@ -16,8 +16,8 @@ android {
         // 只面向 Android 17 的真机，不处理旧系统兼容。
         minSdk = 37
         targetSdk = 37
-        versionCode = 6
-        versionName = "1.1.2"
+        versionCode = 7
+        versionName = "1.1.3"
     }
 
     buildTypes {
