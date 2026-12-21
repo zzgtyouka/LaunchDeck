@@ -408,6 +408,7 @@ class ShellUserService : IShellService.Stub() {
         val taskId = type.getField("taskId")
         val topActivity = type.getField("topActivity")
         val displayId = type.getField("displayId")
+        val numActivities = type.getField("numActivities")
     }
     private var taskFields: Pair<Class<*>, TaskFields>? = null
     /** 从系统的任务信息中取出需要的字段。 */
@@ -420,6 +421,9 @@ class ShellUserService : IShellService.Stub() {
         }.getOrNull() ?: return null
         val taskId = runCatching { fields.taskId.get(info) }.getOrNull() as? Int ?: return null
         val top = runCatching { fields.topActivity.get(info) }.getOrNull() as? ComponentName ?: return null
+        // 没有页面的空任务（应用已退出但任务记录还在）不返回：否则最近任务里会出现重复图标，重开也无状态可保留。
+        val count = runCatching { fields.numActivities.get(info) }.getOrNull() as? Int ?: 1
+        if (count <= 0) return null
         return TaskRecord().apply {
             this.taskId = taskId
             this.packageName = top.packageName
