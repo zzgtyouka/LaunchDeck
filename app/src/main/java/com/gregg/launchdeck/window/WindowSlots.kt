@@ -136,6 +136,26 @@ class WindowSlots<T>(
         return fromMain
     }
 
+    /** 把占用者直接放进指定的空侧窗；侧窗已被占用时不做改动，返回 false。 */
+    fun placeInSide(sideIndex: Int, newOccupant: T): Boolean {
+        require(sideIndex in 0 until SlotPosition.SIDE_COUNT) {
+            "侧窗编号必须在 0 到 ${SlotPosition.SIDE_COUNT - 1} 之间，实际为 $sideIndex"
+        }
+        if (sides[sideIndex] != null) return false
+        sides[sideIndex] = newOccupant
+        return true
+    }
+
+    /** 互换两个侧窗的占用者。 */
+    fun swapSides(indexA: Int, indexB: Int) {
+        require(indexA in 0 until SlotPosition.SIDE_COUNT && indexB in 0 until SlotPosition.SIDE_COUNT) {
+            "侧窗编号必须在 0 到 ${SlotPosition.SIDE_COUNT - 1} 之间"
+        }
+        val a = sides[indexA]
+        sides[indexA] = sides[indexB]
+        sides[indexB] = a
+    }
+
     /** 清空指定位置，返回被清掉的占用者；该位置原本为空时返回空，其他位置不变。 */
     fun clear(position: SlotPosition): T? {
         val occupant = occupantAt(position)

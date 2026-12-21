@@ -12,6 +12,7 @@ import android.graphics.PorterDuffXfermode
 import android.graphics.Rect
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
+import android.util.LruCache
 import java.util.zip.ZipFile
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -36,11 +37,14 @@ class IconPackManager(private val context: Context) {
     /** 每个包最近一次扫描时的更新时间，以及扫描结果（null 表示不是图标包）。 */
     private val scans = HashMap<String, Pair<Long, IconPackInfo?>>()
 
+    /** 扫描结论的持久记录：进程重启后不必再逐个打开安装包确认。 */
+    private val scanPrefs = context.getSharedPreferences("iconpack_scans", Context.MODE_PRIVATE)
+
     /** 图标包解析结果缓存，键是图标包包名。 */
     private val filters = HashMap<String, Pair<Long, AppFilter?>>()
 
-    /** 合成结果的缓存，键包含图标包包名，切换图标包后不会命中旧结果；值是 null 表示应回退原图标。 */
-    private val icons = HashMap<String, Bitmap?>()
+    /** 合成结果的缓存，键包含图标包包名；容量有限，旧图标包的结果会被自动挤出。 */
+    private val icons = LruCache<String, Bitmap>(128)
 
     /**
      * 列出已安装的图标包，按应用名排序。
@@ -50,6 +54,8 @@ class IconPackManager(private val context: Context) {
     fun listIconPacks(): List<IconPackInfo> {
         val result = ArrayList<IconPackInfo>()
         val installed = HashSet<String>()
+        val edits = scanPrefs.edit()
+        var edited = false
         for (info in packageManager.getInstalledPackages(0)) {
             val appInfo = info.applicationInfo ?: continue
             installed += info.packageName
@@ -58,16 +64,31 @@ class IconPackManager(private val context: Context) {
                 cached.second?.let(result::add)
                 continue
             }
-            val pack = if (hasAppFilter(appInfo)) {
+            // 优先用持久记录的结论；包的更新时间变了才重新打开安装包确认。
+            val stored = scanPrefs.getString(info.packageName, null)?.split('|')
+            val upToDate = stored != null && stored[0] == info.lastUpdateTime.toString()
+            val isPack = if (upToDate) stored!![1] == "1" else hasAppFilter(appInfo)
+            val pack = if (isPack) {
                 IconPackInfo(info.packageName, appInfo.loadLabel(packageManager), appInfo.loadIcon(packageManager))
             } else {
                 null
             }
             scans[info.packageName] = info.lastUpdateTime to pack
+            if (!upToDate) {
+                edits.putString(info.packageName, "${info.lastUpdateTime}|${if (isPack) 1 else 0}")
+                edited = true
+            }
             pack?.let(result::add)
         }
         // 已经卸载的包不再保留缓存。
         scans.keys.retainAll(installed)
+        for (key in scanPrefs.all.keys) {
+            if (key !in installed) {
+                edits.remove(key)
+                edited = true
+            }
+        }
+        if (edited) edits.apply()
         return result.sortedBy { it.label.toString() }
     }
 
@@ -88,15 +109,16 @@ class IconPackManager(private val context: Context) {
         if (width <= 0 || height <= 0) return original
 
         val key = "$iconPack|$packageName/$className${if (strict) "|严格匹配" else ""}"
-        if (!icons.containsKey(key)) {
-            icons[key] = try {
-                createIcon(original, packageName, className, width, height, iconPack, strict)
-            } catch (e: Exception) {
-                null
-            }
+        icons.get(key)?.let { return BitmapDrawable(null, it) }
+        val created = try {
+            createIcon(original, packageName, className, width, height, iconPack, strict)
+        } catch (e: Exception) {
+            null
         }
+        // 回退原图标的情形不缓存：那条路径只查一次已缓存的解析结果，开销很小。
+        if (created != null) icons.put(key, created)
         // 不传入资源对象，避免位图按屏幕密度再次放大。
-        return icons[key]?.let { BitmapDrawable(null, it) } ?: original
+        return created?.let { BitmapDrawable(null, it) } ?: original
     }
 
 

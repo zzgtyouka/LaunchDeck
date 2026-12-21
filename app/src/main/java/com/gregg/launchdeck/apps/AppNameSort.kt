@@ -35,13 +35,36 @@ object AppNameSort {
     }
 
     /** 生成排序键：汉字转小写拼音，去掉空格和标点，数字保留。 */
-    fun sortKey(label: String, toLatin: HanToLatin = icu): String {
+    fun sortKey(label: String, toLatin: HanToLatin = icu): String = keys(label, toLatin).first
+
+    /**
+     * 排序键和拼音首字母缩写。例如“微信”→ ("weixin", "wx")，“QQ音乐”→ ("qqyinyue", "qyy")。
+     * 首字母取转换结果里每个词（空格分隔）的第一个字母或数字，供搜索按缩写匹配。
+     */
+    fun keys(label: String, toLatin: HanToLatin = icu): Pair<String, String> {
         val latin = toLatin.toLatin(label).lowercase(Locale.ROOT)
         val key = StringBuilder(latin.length)
+        val initials = StringBuilder()
+        var atWordStart = true
         for (ch in latin) {
-            if (ch.isLetterOrDigit()) key.append(ch)
+            if (ch.isLetterOrDigit()) {
+                key.append(ch)
+                if (atWordStart) {
+                    initials.append(ch)
+                    atWordStart = false
+                }
+            } else {
+                atWordStart = true
+            }
         }
-        return key.toString()
+        return key.toString() to initials.toString()
+    }
+
+    /** 搜索词是否命中：全拼包含、首字母缩写开头，或原名包含（忽略大小写）。 */
+    fun matches(query: String, key: String, initials: String, label: String): Boolean {
+        val q = query.lowercase(Locale.ROOT).filter { it.isLetterOrDigit() }
+        if (q.isEmpty()) return false
+        return key.contains(q) || initials.startsWith(q) || label.contains(query.trim(), ignoreCase = true)
     }
 
     /** 由排序键的首字符得出字母索引：A~Z；数字开头或无法归入字母时返回 "#"。 */
@@ -60,8 +83,20 @@ object AppNameSort {
         toLatin: HanToLatin = icu,
         label: (T) -> String,
     ): List<Pair<T, String>> =
+        sortedWithKeys(items, toLatin, label).map { it.item to it.section }
+
+    /** 排序并附带搜索用的键：条目、字母索引、全拼键、首字母缩写。 */
+    fun <T> sortedWithKeys(
+        items: List<T>,
+        toLatin: HanToLatin = icu,
+        label: (T) -> String,
+    ): List<SortedEntry<T>> =
         items
-            .map { it to sortKey(label(it), toLatin) }
-            .sortedBy { it.second }
-            .map { (item, key) -> item to sectionOf(key) }
+            .map { item ->
+                val (key, initials) = keys(label(item), toLatin)
+                SortedEntry(item, sectionOf(key), key, initials)
+            }
+            .sortedBy { it.key }
+
+    data class SortedEntry<T>(val item: T, val section: String, val key: String, val initials: String)
 }

@@ -6,6 +6,7 @@ import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.os.Handler
 import android.os.Looper
+import android.util.LruCache
 import androidx.compose.foundation.Image
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableIntStateOf
@@ -52,6 +53,13 @@ object AppIcons {
 
     /** 图标位图的边长（像素）：桌面图标显示为 56dp，在 560dpi 的屏幕上约 196 像素，留出余量。 */
     private const val ICON_SIZE = 240
+
+    /**
+     * 最终显示图标的缓存。桌面滚动时图标离开屏幕再回来，直接命中这里，
+     * 不再重新跨进程取图标、重新裁剪遮罩。键包含图标包、遮罩和系统图标版本号，
+     * 任何一项变化都自然换键，旧结果由容量上限自动挤出。
+     */
+    private val finalIcons = LruCache<String, Drawable>(160)
 
     private val lock = Any()
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -101,7 +109,10 @@ object AppIcons {
     @Composable
     fun rememberIcon(component: ComponentName, iconPack: String, iconMask: IconMask?): State<Drawable?> {
         val context = LocalContext.current
-        return produceState<Drawable?>(initialValue = null, component, iconPack, iconMask, systemIconVersion.intValue) {
+        val version = systemIconVersion.intValue
+        val key = "${component.flattenToString()}|$iconPack|${iconMask?.key}|$version"
+        return produceState<Drawable?>(initialValue = finalIcons.get(key), component, iconPack, iconMask, version) {
+            if (value != null) return@produceState
             value = withContext(Dispatchers.IO) {
                 runCatching {
                     val original = context.packageManager.getActivityIcon(component)
@@ -110,7 +121,9 @@ object AppIcons {
                     } else {
                         systemIcon(context, component, original, iconMask)
                     }
-                    if (iconMask == null) icon else BitmapDrawable(null, iconMask.clip(icon, ICON_SIZE))
+                    val result = if (iconMask == null) icon else BitmapDrawable(null, iconMask.clip(icon, ICON_SIZE))
+                    finalIcons.put(key, result)
+                    result
                 }.getOrNull()
             }
         }

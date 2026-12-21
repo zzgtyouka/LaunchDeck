@@ -16,8 +16,17 @@ android {
         // 只面向 Android 17 的真机，不处理旧系统兼容。
         minSdk = 37
         targetSdk = 37
-        versionCode = 2
-        versionName = "1.0.0"
+        versionCode = 3
+        versionName = "1.1.0-beta1"
+    }
+
+    buildTypes {
+        release {
+            // 缩减代码与资源：Compose 和 Shizuku 里用不到的部分不打进安装包。
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+        }
     }
 
     buildFeatures {

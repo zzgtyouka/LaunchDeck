@@ -1,6 +1,8 @@
 package com.gregg.launchdeck.apps
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AppNameSortTest {
@@ -57,6 +59,38 @@ class AppNameSortTest {
             listOf("#", "A", "A", "A", "B", "C", "G", "I", "Q", "T", "W", "W", "X", "Z", "Z"),
             sorted.map { it.second },
         )
+    }
+
+    @Test
+    fun 全拼键与首字母缩写() {
+        assertEquals("applemusic" to "am", AppNameSort.keys("Apple Music", fake))
+        assertEquals("123yunpan" to "1", AppNameSort.keys("123云盘", fake))
+        // 真实 ICU 的拼音按词空格分隔；替身也按词补空格来模拟。
+        val spaced = AppNameSort.HanToLatin { text ->
+            buildString {
+                for (ch in text) {
+                    val p = PINYIN[ch]
+                    if (p != null) append("$p ") else append(ch)
+                }
+            }
+        }
+        assertEquals("weixin" to "wx", AppNameSort.keys("微信", spaced))
+        // 替身不在字母与拼音之间补空格，“QQ”和“yin”连成一个词，首字母只取 q。
+        assertEquals("qqyinyue" to "qy", AppNameSort.keys("QQ音乐", spaced))
+        assertEquals("wangyiyunyinyue" to "wyyyy", AppNameSort.keys("网易云音乐", spaced))
+    }
+
+    @Test
+    fun 搜索按全拼缩写和原名匹配() {
+        assertTrue(AppNameSort.matches("wx", "weixin", "wx", "微信"))
+        assertTrue(AppNameSort.matches("weixin", "weixin", "wx", "微信"))
+        assertTrue(AppNameSort.matches("微信", "weixin", "wx", "微信"))
+        assertTrue(AppNameSort.matches("music", "applemusic", "am", "Apple Music"))
+        assertTrue(AppNameSort.matches("AM", "applemusic", "am", "Apple Music"))
+        assertFalse(AppNameSort.matches("zz", "weixin", "wx", "微信"))
+        assertFalse(AppNameSort.matches("xw", "weixin", "wx", "微信"))
+        assertFalse(AppNameSort.matches("", "weixin", "wx", "微信"))
+        assertFalse(AppNameSort.matches("！！", "weixin", "wx", "微信"))
     }
 
     private companion object {

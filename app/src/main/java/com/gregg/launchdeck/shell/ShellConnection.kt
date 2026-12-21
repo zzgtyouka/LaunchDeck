@@ -19,8 +19,9 @@ object ShellConnection {
 
     private const val REQUEST_CODE = 1001
     private val mainHandler = Handler(Looper.getMainLooper())
+    // 等待队列和监听者会被界面线程、后台线程和 Binder 线程同时访问，必须加锁或用并发容器。
     private val waiting = mutableListOf<(Result<IShellService>) -> Unit>()
-    private val listeners = mutableSetOf<(Boolean) -> Unit>()
+    private val listeners = java.util.concurrent.CopyOnWriteArraySet<(Boolean) -> Unit>()
 
     private val args = Shizuku.UserServiceArgs(
         ComponentName(BuildConfig.APPLICATION_ID, ShellUserService::class.java.name),
@@ -82,7 +83,7 @@ object ShellConnection {
             callback(Result.success(it))
             return
         }
-        waiting.add(callback)
+        synchronized(waiting) { waiting.add(callback) }
         when {
             // Shizuku 未运行时无法连接，直接告知调用方。
             !Shizuku.pingBinder() -> finishWaiting(IllegalStateException("Shizuku 未运行"))
@@ -113,8 +114,11 @@ object ShellConnection {
     }
 
     private fun finishWaiting(error: Throwable?) {
-        val callbacks = waiting.toList()
-        waiting.clear()
+        val callbacks = synchronized(waiting) {
+            val copy = waiting.toList()
+            waiting.clear()
+            copy
+        }
         mainHandler.post {
             callbacks.forEach { callback ->
                 val current = service

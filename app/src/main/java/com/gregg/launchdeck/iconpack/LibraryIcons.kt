@@ -49,11 +49,12 @@ class LibraryIcons(private val context: Context) {
         val background = File(directory, "${prefix}recbg.png")
         val foreground = File(directory, "${prefix}recfg.png")
         if (!background.isFile || !foreground.isFile) return null
-        val first = decode(background, null) ?: return null
-        val size = first.width.takeIf { it > 0 } ?: return null
+        // 背景只解码一次：它的边长就是合成尺寸，前景按它缩放。
+        val back = decode(background, null) ?: return null
+        val size = back.width.takeIf { it > 0 } ?: return null
         val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
-        canvas.drawBitmap(decode(background, size) ?: return null, 0f, 0f, null)
+        canvas.drawBitmap(back, 0f, 0f, null)
         canvas.drawBitmap(decode(foreground, size) ?: return null, 0f, 0f, null)
         // 系统桌面把图标裁成统一的形状，这里用同一个形状裁剪。
         val paint = Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN) }

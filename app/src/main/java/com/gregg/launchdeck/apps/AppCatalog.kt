@@ -13,6 +13,10 @@ data class AppEntry(
     val label: String,
     /** 字母索引首字母：A~Z，或 "#"（数字开头或无法归入字母）。 */
     val section: String = "#",
+    /** 搜索用的全拼键（小写字母数字）。 */
+    val key: String = "",
+    /** 搜索用的拼音首字母缩写。 */
+    val initials: String = "",
 )
 
 /** 读取有启动入口的应用列表。 */
@@ -26,7 +30,7 @@ object AppCatalog {
         val entries = launcherApps.getActivityList(null, user)
             .filter { it.componentName.packageName != context.packageName }
             .map { AppEntry(it.componentName.packageName, it.componentName, it.label.toString()) }
-        return AppNameSort.sortedWithSections(entries) { it.label }
-            .map { (entry, section) -> entry.copy(section = section) }
+        return AppNameSort.sortedWithKeys(entries) { it.label }
+            .map { sorted -> sorted.item.copy(section = sorted.section, key = sorted.key, initials = sorted.initials) }
     }
 }

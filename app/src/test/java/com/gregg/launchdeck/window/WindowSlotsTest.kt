@@ -189,4 +189,48 @@ class WindowSlotsTest {
         assertNull(slots.moveMainToSide(1))
         assertEquals(100, slots.occupantAt(SlotPosition.Main))
         assertEquals(20, slots.occupantAt(SlotPosition.Side(1)))
-    }}
+    }
+
+    // ---------- 直接放进侧窗（拖拽放置） ----------
+
+    @Test
+    fun 空侧窗可以直接放入应用且不影响其他位置() {
+        val slots = WindowSlots<Int>(mainOccupant = 100, sideOccupant0 = 10)
+
+        assertEquals(true, slots.placeInSide(1, 20))
+        assertEquals(20, slots.occupantAt(SlotPosition.Side(1)))
+        assertEquals(100, slots.occupantAt(SlotPosition.Main))
+        assertEquals(10, slots.occupantAt(SlotPosition.Side(0)))
+    }
+
+    @Test
+    fun 已占用的侧窗拒绝直接放入() {
+        val slots = WindowSlots<Int>(sideOccupant1 = 20)
+
+        assertEquals(false, slots.placeInSide(1, 99))
+        assertEquals(20, slots.occupantAt(SlotPosition.Side(1)))
+    }
+
+    // ---------- 侧窗互换（拖拽互换） ----------
+
+    @Test
+    fun 两个侧窗互换占用者() {
+        val slots = WindowSlots<Int>(mainOccupant = 100, sideOccupant0 = 10, sideOccupant2 = 30)
+
+        slots.swapSides(0, 2)
+
+        assertEquals(30, slots.occupantAt(SlotPosition.Side(0)))
+        assertEquals(10, slots.occupantAt(SlotPosition.Side(2)))
+        assertEquals(100, slots.occupantAt(SlotPosition.Main))
+    }
+
+    @Test
+    fun 空侧窗参与互换时另一方变空() {
+        val slots = WindowSlots<Int>(sideOccupant0 = 10)
+
+        slots.swapSides(0, 1)
+
+        assertNull(slots.occupantAt(SlotPosition.Side(0)))
+        assertEquals(10, slots.occupantAt(SlotPosition.Side(1)))
+    }
+}

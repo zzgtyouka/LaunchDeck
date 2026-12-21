@@ -40,11 +40,15 @@ object SystemIconShape {
     private var shape: Pair<Path, RectF>? = null
     private var attempted = false
 
+    /** 最近一次画出的遮罩：同一尺寸下所有图标共用，不必每个图标重画一遍。 */
+    private var cachedMask: Pair<Int, Bitmap>? = null
+
     /** 系统的图标方式变化后调用：丢弃已取到的形状，下次重新计算。 */
     @Synchronized
     fun reset() {
         shape = null
         attempted = false
+        cachedMask = null
     }
 
     /** 把图标裁成系统桌面当前使用的形状，返回边长为 [size] 像素的位图；取不到形状时保留原来的轮廓。 */
@@ -62,6 +66,7 @@ object SystemIconShape {
     /** 系统桌面当前形状的遮罩：形状范围内不透明，其余透明；取不到形状时返回 null。 */
     @Synchronized
     fun mask(context: Context, size: Int): Bitmap? {
+        cachedMask?.takeIf { it.first == size }?.let { return it.second }
         val (path, bounds) = currentShape(context) ?: return null
         val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
@@ -70,6 +75,7 @@ object SystemIconShape {
         canvas.scale(size / bounds.width(), size / bounds.height())
         canvas.drawPath(path, Paint().apply { color = Color.WHITE; isAntiAlias = true })
         canvas.restore()
+        cachedMask = size to bitmap
         return bitmap
     }
 

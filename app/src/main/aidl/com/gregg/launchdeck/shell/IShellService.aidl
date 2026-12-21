@@ -30,6 +30,9 @@ interface IShellService {
     /** 把任务原样带到前台，保留它里面已经打开的页面。 */
     void moveTaskToFront(int taskId);
 
+    /** 把任务移到后台（最近任务里保留），不结束它，页面状态得以保留。 */
+    void moveTaskToBack(int taskId);
+
     /** 调整任务的范围。 */
     void resizeTask(int taskId, int left, int top, int right, int bottom);
 
@@ -39,8 +42,12 @@ interface IShellService {
     /** 结束指定任务。 */
     void removeTask(int taskId);
 
-    /** 向指定虚拟屏幕注入一次触摸事件。action 为 MotionEvent 的动作值。 */
-    void injectPointer(int displayId, int action, float x, float y);
+    /**
+     * 向指定虚拟屏幕注入一次触摸事件。action 为 MotionEvent 的动作值。
+     * oneway：发出即返回，客户端不等服务端处理；同一连接上的调用仍按发出顺序执行。
+     * 失败不会传回客户端，由服务端记录日志。
+     */
+    oneway void injectPointer(int displayId, int action, float x, float y);
 
     /** 写入系统全局设置。 */
     void putGlobalSetting(String name, int value);
