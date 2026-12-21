@@ -382,11 +382,12 @@ object LauncherWindows {
             val side = _state.value.sides[index]
             if (side != null && side.packageName == app.packageName) {
                 if (side.stale) {
-                    launchOnSide(shell, side, index)
-                    side.stale = false
-                } else {
-                    swapSide(shell, index)
+                    // 画面已失效的侧窗应用从任务栏点开时应当进主窗口，而不是在侧窗原位重开：
+                    // 清掉失效记录，走下面正常的打开流程（任务还在就复用，不在就新启动）。
+                    slots.clear(SlotPosition.Side(index))
+                    break
                 }
+                swapSide(shell, index)
                 return
             }
         }
