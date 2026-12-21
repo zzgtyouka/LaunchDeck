@@ -12,6 +12,8 @@ class TaskRecord : Parcelable {
     var displayId: Int = 0
     /** 任务顶层页面的组件名，格式为“包名/类名”。 */
     var topActivity: String = ""
+    /** 任务最近一次活跃的时间（系统开机以来的毫秒数）。 */
+    var lastActiveTime: Long = 0L
 
     constructor()
 
@@ -20,6 +22,7 @@ class TaskRecord : Parcelable {
         packageName = parcel.readString() ?: ""
         displayId = parcel.readInt()
         topActivity = parcel.readString() ?: ""
+        lastActiveTime = parcel.readLong()
     }
 
     override fun writeToParcel(parcel: Parcel, flags: Int) {
@@ -27,6 +30,7 @@ class TaskRecord : Parcelable {
         parcel.writeString(packageName)
         parcel.writeInt(displayId)
         parcel.writeString(topActivity)
+        parcel.writeLong(lastActiveTime)
     }
 
     override fun describeContents(): Int = 0

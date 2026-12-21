@@ -179,7 +179,8 @@ class ShellUserService : IShellService.Stub() {
         Log.i(TAG, "已调整任务 $taskId 的范围 ($left,$top)-($right,$bottom)")
     }
     override fun getTasks(max: Int): List<TaskRecord> {
-        return onThread { rawTasks(max).mapNotNull { recordOf(it) } }
+        // 有的系统返回的任务列表不是最近使用在前，这里统一按活跃时间从新到旧排序。
+        return onThread { rawTasks(max).mapNotNull { recordOf(it) }.sortedByDescending { it.lastActiveTime } }
     }
     /**
      * 调用系统的任务列表接口，返回原始的任务信息。
@@ -421,6 +422,7 @@ class ShellUserService : IShellService.Stub() {
         val numActivities = type.getField("numActivities")
         val realActivity = runCatching { type.getField("realActivity") }.getOrNull()
         val baseIntent = runCatching { type.getField("baseIntent") }.getOrNull()
+        val lastActiveTime = runCatching { type.getField("lastActiveTime") }.getOrNull()
     }
     private var taskFields: Pair<Class<*>, TaskFields>? = null
     /** 从系统的任务信息中取出需要的字段。 */
@@ -449,6 +451,7 @@ class ShellUserService : IShellService.Stub() {
             this.packageName = root.packageName
             this.displayId = runCatching { fields.displayId.get(info) }.getOrNull() as? Int ?: 0
             this.topActivity = top.flattenToString()
+            this.lastActiveTime = runCatching { fields.lastActiveTime?.getLong(info) }.getOrNull() ?: 0L
         }
     }
     /** 通过任务管理服务启动应用，并明确声明调用方是调试 shell。 */
